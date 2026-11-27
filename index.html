@@ -111,6 +111,8 @@ td.c:hover .more{opacity:1}
 @media(max-width:1560px){.navgrp{display:none}nav button{padding:8px 9px}.brand small{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .docs{margin-top:14px;padding:12px;border:1px dashed var(--line);border-radius:10px}
 .docrow{display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}.docrow:last-child{border-bottom:0}
+.selrow td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
+details.panel summary::-webkit-details-marker{color:var(--muted)}
 .c-absent{background:color-mix(in srgb,var(--bad) 12%,transparent)}
 .namecell{display:flex;gap:8px;align-items:center}
 .namecell .av{width:28px;height:28px;font-size:11px;border-radius:8px}
@@ -194,8 +196,8 @@ hr{border:0;border-top:1px solid var(--line);margin:16px 0}
 
 <script>
 const KEY='dagregister.v1';
-const TABS=[['today','Today'],['register','Week register'],['jobs','Jobs'],['people','People'],['leave','Leave'],['pay','Payroll'],['reports','Reports'],['settings','Settings']];
-const LOCKED_TABS=['people','leave','reports','pay','settings'];
+const TABS=[['today','Today'],['register','Week register'],['jobs','Jobs'],['people','People'],['leave','Leave'],['pay','Payroll'],['reports','Reports'],['sars','SARS'],['settings','Settings']];
+const LOCKED_TABS=['people','leave','reports','pay','sars','settings'];
 const CODES={
   absent:{l:'Absent',c:'var(--bad)',off:1},
   absent_r:{l:'Absent (reason)',c:'#ff8f6b',off:1},
@@ -459,7 +461,7 @@ function reindex(){
   for(const e of S.emps)IDX.emp.set(e.id,e);
   for(const j of S.jobs)IDX.job.set(j.id,j);
   for(const en of S.entries){const k=en.e+'|'+en.d;if(!IDX.byED.has(k))IDX.byED.set(k,[]);IDX.byED.get(k).push(en)}
-  if(!S.leave)S.leave=[];if(!S.docs)S.docs=[];leaveIndex();
+  if(!S.leave)S.leave=[];if(!S.docs)S.docs=[];PR_CACHE.clear();leaveIndex();
 }
 const cellEntries=(e,d)=>IDX.byED.get(e+'|'+d)||[];
 const cellHours=(e,d)=>cellEntries(e,d).reduce((a,x)=>a+(+x.h||0),0);
@@ -517,7 +519,7 @@ function render(){
   renderNav();
   const app=$('#app');
   if(UI.locked&&LOCKED_TABS.includes(UI.tab)){app.innerHTML=`<div class="lockscreen panel"><div style="font-size:42px">🔒</div><h1>Manager area locked</h1><p class="muted">Unlock with the padlock button at the top right.</p></div>`;return}
-  ({today:vToday,register:vRegister,jobs:vJobs,people:vPeople,leave:vLeave,reports:vReports,pay:vPay,settings:vSettings})[UI.tab](app);
+  ({today:vToday,register:vRegister,jobs:vJobs,people:vPeople,leave:vLeave,reports:vReports,pay:vPay,sars:vSars,settings:vSettings})[UI.tab](app);
 }
 
 /* ---------- TODAY ---------- */
@@ -748,7 +750,7 @@ function nextCode(){const n=S.jobs.map(j=>parseInt(String(j.code).replace(/\D/g,
 function vPeople(app){
   const list=S.emps.filter(e=>UI.peopleFilter==='all'||(UI.peopleFilter==='active'?e.active:!e.active)).sort((a,b)=>(b.active-a.active)||a.no-b.no);
   const since=addDays(todayISO(),-84);
-  app.innerHTML=`<div class="row"><div><h1>People</h1><div class="muted">Bank &amp; ID details are deliberately not stored here – keep those in your HR file.</div></div><span class="sp"></span>
+  app.innerHTML=`<div class="row"><div><h1>People</h1><div class="muted">Bank details are not stored. ID and tax numbers (for SARS) are only visible to approved users.</div></div><span class="sp"></span>
   <div class="seg">${[['active','Active'],['inactive','Past'],['all','All']].map(([k,l])=>`<button class="${UI.peopleFilter===k?'on':''}" data-act="pf" data-v="${k}">${l}</button>`).join('')}</div>
   <button class="btn pri" data-act="newemp">+ Add person</button></div>
   <div class="tablewrap sec"><table><thead><tr><th>#</th><th>Person</th><th>Role</th><th>Type</th><th class="num">Rate / h</th><th>Started</th><th class="num">Hrs (12 wk)</th><th class="num">Attendance</th><th>Status</th></tr></thead><tbody>
@@ -794,6 +796,7 @@ function empModal(id){
   <datalist id="roles">${[...new Set(S.emps.map(x=>x.role).filter(Boolean))].map(r=>`<option value="${esc(r)}">`).join('')}</datalist>
   <div class="grid3" style="margin-top:12px"><label class="f">Start date<input type="date" id="ps" value="${e.start||''}"></label><label class="f">End date<input type="date" id="pe" value="${e.end||''}"></label><label class="f">Colour<input type="color" id="pc" value="${e.color}" style="height:38px;padding:2px;background:var(--panel2);border:1px solid var(--line);border-radius:8px"></label></div>
   <label class="f" style="margin-top:12px">Notes / reason for leaving<textarea id="pnote" rows="2">${esc(e.endNote||'')}</textarea></label>
+  ${sarsEmpFields(e)}
   ${id?docsBlock(id,'','Documents'):''}
   <label class="row" style="margin-top:12px"><input type="checkbox" id="pa" ${e.active?'checked':''}> Active (shows on Today board and register)</label>
   <div class="muted" style="font-size:12px;margin-top:8px">A rate change applies to new hours only – history keeps the rate that applied at the time.</div>
@@ -869,7 +872,8 @@ function printReport(part){
 }
 
 /* ---------- PAYSLIPS ---------- */
-function payRows(ws){
+function payRows(ws){if(!PR_CACHE.has(ws))PR_CACHE.set(ws,payRowsRaw(ws));return PR_CACHE.get(ws)}
+function payRowsRaw(ws){
   const days=weekDays(ws),we=days[6];
   return empsForRange(ws,we).map(e=>{
     const ents=S.entries.filter(x=>x.e===e.id&&x.d>=ws&&x.d<=we);
@@ -880,7 +884,8 @@ function payRows(ws){
     const advT=adv.reduce((a,x)=>a+x.amt,0);
     const ded=S.deds[e.id+'|'+ws]||{amt:0,label:''};
     const lv=leavePay(e,ws,we),lvAmt=lv.reduce((a,x)=>a+x.h*x.rate,0),g=gross+lvAmt;
-    return{e,h,byR,gross:g,work:gross,lv,lvAmt,adv,advT,ded,net:g-advT-(+ded.amt||0),days:new Set(ents.map(x=>x.d)).size};
+    const tx=taxCalc(e,g,ws);
+    return{e,h,byR,gross:g,work:gross,lv,lvAmt,adv,advT,ded,tx,paye:tx.paye,uifEe:tx.uifEe,uifEr:tx.uifEr,sdl:tx.sdl,net:r2(g-tx.paye-tx.uifEe-advT-(+ded.amt||0)),days:new Set(ents.map(x=>x.d)).size};
   }).filter(r=>r.h>0||r.advT>0||r.lvAmt>0);
 }
 function vPay(app){
@@ -889,23 +894,25 @@ function vPay(app){
   app.innerHTML=`<div class="row"><div><h1>Payslips · Week ${weekNo(ws)}</h1><div class="muted">${fmtDL(ws)} → ${fmtDL(we)}</div></div><span class="sp"></span>
   <button class="btn icon" data-act="pw" data-v="-1">←</button><button class="btn" data-act="pw" data-v="0">This week</button><button class="btn icon" data-act="pw" data-v="1">→</button>
   <button class="btn pri" data-act="printall">🖨 Print all payslips</button></div>
-  <div class="kpis"><div class="kpi"><span>People paid</span><b>${rows.length}</b></div><div class="kpi"><span>Hours</span><b>${h2(T('h'))}</b></div><div class="kpi"><span>Gross</span><b style="font-size:21px">${money(T('gross'))}</b></div><div class="kpi"><span>Advances</span><b style="font-size:21px;color:var(--acc)">${money(T('advT'))}</b></div><div class="kpi"><span>Net to pay</span><b style="font-size:21px;color:var(--ok)">${money(T('net'))}</b></div></div>
-  <div class="tablewrap"><table><thead><tr><th>Person</th><th class="num">Days</th><th class="num">Hours</th><th class="num">Rate</th><th class="num">Paid leave</th><th class="num">Gross</th><th class="num">Advances</th><th>Other deduction</th><th class="num">Net pay</th><th></th></tr></thead><tbody>
-  ${rows.map(r=>`<tr><td><div class="namecell">${avatar(r.e)}<div><b>${esc(nm(r.e))}</b><div class="muted" style="font-size:12px">#${r.e.no??''} ${esc(r.e.name)}</div></div></div></td><td class="num">${r.days}</td><td class="num">${h2(r.h)}</td><td class="num">${Object.keys(r.byR).map(x=>money(+x)).join(' / ')}</td><td class="num" title="${esc(r.lv.map(x=>x.label+': '+h2(x.days)+' d').join('\n'))}">${r.lvAmt?money(r.lvAmt):''}</td><td class="num">${money(r.gross)}</td><td class="num" title="${esc(r.adv.map(a=>fmtD(a.d)+': '+a.note).join('\n'))}">${r.advT?money(r.advT):''}</td>
+  <div class="kpis"><div class="kpi"><span>People paid</span><b>${rows.length}</b></div><div class="kpi"><span>Hours</span><b>${h2(T('h'))}</b></div><div class="kpi"><span>Gross</span><b style="font-size:21px">${money(T('gross'))}</b></div><div class="kpi"><span>PAYE + UIF</span><b style="font-size:21px">${money(T('paye')+T('uifEe'))}</b></div><div class="kpi"><span>Advances</span><b style="font-size:21px;color:var(--acc)">${money(T('advT'))}</b></div><div class="kpi"><span>Net to pay</span><b style="font-size:21px;color:var(--ok)">${money(T('net'))}</b></div></div>
+  <div class="tablewrap"><table><thead><tr><th>Person</th><th class="num">Days</th><th class="num">Hours</th><th class="num">Rate</th><th class="num">Paid leave</th><th class="num">Gross</th><th class="num">PAYE</th><th class="num">UIF</th><th class="num">Advances</th><th>Other deduction</th><th class="num">Net pay</th><th></th></tr></thead><tbody>
+  ${rows.map(r=>`<tr><td><div class="namecell">${avatar(r.e)}<div><b>${esc(nm(r.e))}</b><div class="muted" style="font-size:12px">#${r.e.no??''} ${esc(r.e.name)}</div></div></div></td><td class="num">${r.days}</td><td class="num">${h2(r.h)}</td><td class="num">${Object.keys(r.byR).map(x=>money(+x)).join(' / ')}</td><td class="num" title="${esc(r.lv.map(x=>x.label+': '+h2(x.days)+' d').join('\n'))}">${r.lvAmt?money(r.lvAmt):''}</td><td class="num">${money(r.gross)}</td><td class="num">${r.tx.on?money(r.paye):'<span class="muted" title="Not on payroll tax">–</span>'}</td><td class="num">${r.tx.on?money(r.uifEe):''}</td><td class="num" title="${esc(r.adv.map(a=>fmtD(a.d)+': '+a.note).join('\n'))}">${r.advT?money(r.advT):''}</td>
   <td><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="text" placeholder="label" value="${esc(r.ded.label)}" style="width:110px" data-ded="${r.e.id}|${ws}" data-k="label"><input type="number" placeholder="0" value="${r.ded.amt||''}" style="width:80px" data-ded="${r.e.id}|${ws}" data-k="amt"></div></td>
-  <td class="num"><b>${money(r.net)}</b></td><td><button class="btn sm" data-act="print1" data-v="${r.e.id}">🖨</button></td></tr>`).join('')||'<tr><td colspan=10 class="empty">No hours in this week.</td></tr>'}
+  <td class="num"><b>${money(r.net)}</b></td><td><button class="btn sm" data-act="print1" data-v="${r.e.id}">🖨</button></td></tr>`).join('')||'<tr><td colspan=12 class="empty">No hours in this week.</td></tr>'}
   </tbody></table></div>
   <div class="muted sec" style="font-size:12px">Advances come from the week register (⋯ on a day). Payslip layout follows your Excel “Payslip” sheet; edit the company details under Settings.</div>`;
 }
 function slipHTML(r,ws){
   const s=S.settings,we=addDays(ws,6);
   const earn=Object.entries(r.byR).map(([rt,h])=>`<tr><td>${h2(h)}</td><td>${money(+rt)}</td><td style="text-align:right">${money(h*rt)}</td></tr>`).join('');
-  const deds=[...r.adv.map(a=>[`Advance ${fmtD(a.d)}`,a.amt]),...(+r.ded.amt?[[r.ded.label||'Deduction',+r.ded.amt]]:[])];
+  const deds=[...(r.tx.on?[['PAYE (income tax)',r.paye],['UIF (1%)',r.uifEe]]:[]),...r.adv.map(a=>[`Advance ${fmtD(a.d)}`,a.amt]),...(+r.ded.amt?[[r.ded.label||'Deduction',+r.ded.amt]]:[])];
+  const ty=taxYearOf(we),ytd=r.tx.on?payTotals(tyStart(ty),we).find(t=>t.e.id===r.e.id):null,op=(etax(r.e).ytd||{})[ty]||{};
   return `<div class="slip"><table style="width:100%;border:0"><tr><td style="border:0;vertical-align:top"><h3>${esc(s.company)}</h3>${esc(s.address).replace(/\n/g,'<br>')}</td><td style="border:0;text-align:right;vertical-align:top"><h3>PAYSLIP</h3>Week ${weekNo(ws)} · ${ws.slice(0,4)}<br>${fmtD(ws)} to ${fmtD(we)} ${we.slice(0,4)}</td></tr></table>
   <table style="width:100%;margin-top:12px"><tr><th style="width:30%">Employee number</th><td>${r.e.no??''}</td><th style="width:20%">Pay date</th><td>${fmtDL(we)}</td></tr><tr><th>Employee name</th><td>${esc(r.e.name)}</td><th>Designation</th><td>${esc(r.e.role||'')}</td></tr><tr><th>Date of joining</th><td>${r.e.start||''}</td><th>Days worked</th><td>${r.days}</td></tr></table>
   <table style="width:100%;margin-top:12px"><tr><th colspan=3>EARNINGS</th><th colspan=2>DEDUCTIONS</th></tr><tr><th>Hours</th><th>Amount / hour</th><th>Total</th><th>Description</th><th>Amount</th></tr>
   ${(()=>{const e=[...Object.entries(r.byR).map(([rt,h])=>[rt,h,'']),...r.lv.map(x=>[x.rate,x.h,x.label])],n=Math.max(e.length,deds.length,1);let o='';for(let i=0;i<n;i++){const a=e[i],d=deds[i];o+=`<tr><td>${a?h2(a[1])+(a[2]?' <small>('+esc(a[2])+')</small>':''):''}</td><td>${a?money(+a[0]):''}</td><td style="text-align:right">${a?money(a[1]*a[0]):''}</td><td>${d?esc(d[0]):''}</td><td style="text-align:right">${d?money(d[1]):''}</td></tr>`}return o})()}
-  <tr><th colspan=2>Gross earnings</th><td style="text-align:right"><b>${money(r.gross)}</b></td><th>Total deductions</th><td style="text-align:right"><b>${money(r.advT+(+r.ded.amt||0))}</b></td></tr></table>
+  <tr><th colspan=2>Gross earnings</th><td style="text-align:right"><b>${money(r.gross)}</b></td><th>Total deductions</th><td style="text-align:right"><b>${money(r.paye+r.uifEe+r.advT+(+r.ded.amt||0))}</b></td></tr></table>
+  ${r.tx.on?`<table style="width:100%;margin-top:12px"><tr><th>Employer contributions</th><td>UIF ${money(r.uifEr)}${r.sdl?' · SDL '+money(r.sdl):''}</td><th>Tax number</th><td>${esc(etax(r.e).taxNo||'')}</td></tr><tr><th>Tax year to date</th><td colspan=3>Gross ${money((ytd?.taxGross||0)+(+op.gross||0))} · PAYE ${money((ytd?.paye||0)+(+op.paye||0))} · UIF ${money((ytd?.uifEe||0)+(+op.uif||0)/2)}</td></tr></table>`:''}
   <table style="width:100%;margin-top:12px"><tr><td class="net">NET PAY</td><td class="net" style="text-align:right">${money(r.net)}</td></tr></table>
   <div style="margin-top:28px;display:flex;justify-content:space-between"><span>Employee signature: ____________________</span><span>Employer: ____________________</span></div></div>`;
 }
@@ -1069,6 +1076,238 @@ function leavePay(e,ws,we){ // paid leave in pay week -> [{label,h,rate}]
   return Object.values(out);
 }
 
+/* ---------- SARS / PAYROLL TAX ---------- */
+function taxTable2027(){return{label:'2026/27 (1 Mar 2026 – 28 Feb 2027)',
+  brackets:[[0,0,18],[245100,44118,26],[383100,79998,31],[530200,125599,36],[695800,185215,39],[887000,259783,41],[1878600,666339,45]],
+  primary:17820,secondary:9765,tertiary:3249,uifCeilingMonth:17712,uifRate:1,sdlRate:1}}
+function sarsDefaults(){
+  const a=String(S.settings.address||'').split('\n'),m=(a[0]||'').match(/^(\S*\d\S*)\s+(.*)$/);
+  return{start:'2026-10-01',payeRef:'',sdlRef:'',uifRef:'',trading:S.settings.company||'',sic7:'',contactFirst:'',contactSurname:'',contactPos:'',tel:'',cell:'',email:'',
+    addrNo:m?m[1]:'',addrStreet:m?m[2]:(a[0]||''),addrSuburb:'',addrCity:a[1]||'',addrCode:(a[2]||'').trim(),sdl:true,periods:52,tables:{'2027':taxTable2027()},payments:{}}
+}
+function SS(){if(!S.settings.sars)S.settings.sars=sarsDefaults();const s=S.settings.sars;if(!s.tables)s.tables={'2027':taxTable2027()};if(!s.payments)s.payments={};return s}
+const taxYearOf=d=>+d.slice(5,7)>=3?+d.slice(0,4)+1:+d.slice(0,4);
+const tyStart=ty=>(ty-1)+'-03-01',tyEnd=ty=>toISO(new Date(Date.UTC(ty,2,0)));
+const r2=n=>Math.round((+n||0)*100)/100;
+function tableFor(ty){const t=SS().tables;if(t[ty])return t[ty];const ks=Object.keys(t).map(Number).sort((a,b)=>a-b);let k=ks[0];ks.forEach(x=>{if(x<=ty)k=x});return t[k]}
+const etax=e=>e.tax||{};
+function dobOf(e){const x=etax(e);if(x.dob)return x.dob;const id=String(x.id||'').replace(/\D/g,'');if(id.length!==13)return '';let y=+id.slice(0,2);const now=+String(new Date().getFullYear()).slice(2);y+=y>now?1900:2000;return y+'-'+id.slice(2,4)+'-'+id.slice(4,6)}
+function ageAt(e,d){const b=dobOf(e);if(!b)return 30;let a=+d.slice(0,4)-+b.slice(0,4);if(d.slice(5)<b.slice(5))a--;return a}
+const luhnOK=s=>{s=String(s).replace(/\D/g,'');if(s.length!==13)return false;let t=0;for(let i=0;i<13;i++){let d=+s[12-i];if(i%2){d*=2;if(d>9)d-=9}t+=d}return t%10===0};
+const taxRefOK=s=>/^[0-39]\d{9}$/.test(String(s||'').replace(/\s/g,''));
+const onPayroll=e=>e.type!=='Subcontractor'&&!etax(e).noTax;
+function annualTax(inc,T,age){let tax=0;for(const[lo,base,rate]of T.brackets)if(inc>lo)tax=base+(inc-lo)*rate/100;tax-=T.primary;if(age>=65)tax-=T.secondary;if(age>=75)tax-=T.tertiary;return Math.max(0,tax)}
+function taxCalc(e,gross,ws){
+  const s=SS(),pd=addDays(ws,6),z={paye:0,uifEe:0,uifEr:0,sdl:0,on:false};
+  if(pd<s.start||!onPayroll(e)||gross<=0)return z;
+  const ty=taxYearOf(pd),T=tableFor(ty),P=+s.periods||52;
+  const paye=r2(annualTax(gross*P,T,ageAt(e,tyEnd(ty)))/P);
+  const base=Math.min(gross,(+T.uifCeilingMonth||17712)*12/P);
+  const uif=etax(e).uifExempt?0:r2(base*(+T.uifRate||1)/100);
+  const sdl=s.sdl?r2(gross*(+T.sdlRate||1)/100):0;
+  return{paye,uifEe:uif,uifEr:uif,sdl,on:true};
+}
+const PR_CACHE=new Map();
+function payWeeksIn(a,b){const out=[];let ws=weekStart(a);if(addDays(ws,6)<a)ws=addDays(ws,7);for(;addDays(ws,6)<=b;ws=addDays(ws,7))out.push(ws);return out}
+function payTotals(a,b){ // per employee totals for pay dates in [a,b]
+  const m=new Map();
+  for(const ws of payWeeksIn(a,b))for(const r of payRows(ws)){
+    let t=m.get(r.e.id);if(!t){t={e:r.e,gross:0,taxGross:0,paye:0,uifEe:0,uifEr:0,sdl:0,weeks:0,first:'',last:''};m.set(r.e.id,t)}
+    if(r.gross>0){t.weeks++;const pd=addDays(ws,6);if(!t.first)t.first=pd;t.last=pd;if(r.tx.on&&!t.firstTax)t.firstTax=pd}
+    t.gross+=r.gross;if(r.tx.on)t.taxGross+=r.gross;t.paye+=r.paye;t.uifEe+=r.uifEe;t.uifEr+=r.uifEr;t.sdl+=r.sdl;
+  }
+  return [...m.values()];
+}
+function emp201Due(ym){let d=addMonths(ym+'-07',1);while(dow(d)===0||dow(d)===6||holidayName(d))d=addDays(d,-1);return d}
+function monthEnd(ym){return toISO(new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5,7),0)))}
+function monthsOfTY(ty){const o=[];for(let i=0;i<12;i++)o.push(addMonths(tyStart(ty),i).slice(0,7));return o}
+function emp201(ym){
+  const rows=payTotals(ym+'-01',monthEnd(ym)).filter(t=>t.paye||t.uifEe||t.sdl||t.taxGross);
+  const S_=k=>r2(rows.reduce((a,t)=>a+t[k],0));
+  const paye=S_('paye'),sdl=S_('sdl'),uif=r2(S_('uifEe')+S_('uifEr'));
+  return{ym,rows,paye,sdl,uif,eti:0,total:r2(paye+sdl+uif),gross:S_('taxGross'),due:emp201Due(ym)};
+}
+const ymLabel=ym=>MON[+ym.slice(5,7)-1]+' '+ym.slice(0,4);
+function splitName(e){const x=etax(e);const parts=String(e.name||'').trim().split(/\s+/);return{surname:x.surname||(parts.length>1?parts.pop():parts[0]||''),first:x.first||(parts.length?parts.join(' '):e.name)}}
+function certFor(t,ty,period){ // period: 'annual' | 'interim'
+  const s=SS(),e=t.e,x=etax(e),o=(x.ytd||{})[ty]||{};
+  const gross=t.taxGross+(+o.gross||0),paye=r2(t.paye+(+o.paye||0)),uif=r2(t.uifEe+t.uifEr+(+o.uif||0)),sdl=r2(t.sdl+(+o.sdl||0));
+  const pEnd=period==='interim'?(ty-1)+'-08-31':tyEnd(ty);
+  let start=o.gross?tyStart(ty):(t.firstTax?addDays(t.firstTax,-6):tyStart(ty));if(e.start&&e.start>start)start=e.start;if(start<tyStart(ty))start=tyStart(ty);
+  let end=pEnd;if(e.end&&e.end<end&&e.end>=start)end=e.end;if(end>todayISO()&&period==='interim')end=pEnd;
+  const weeks=Math.max(1,Math.min(+s.periods||52,Math.ceil((parse(end)-parse(start)+864e5)/(7*864e5))));
+  const type=paye>0?'IRP5':'IT3(a)';
+  const no=String(s.payeRef||'0000000000').replace(/\D/g,'').padStart(10,'0').slice(0,10)+ty+(period==='interim'?'08':'02')+String(e.no||e.id.replace(/\D/g,'')||0).replace(/\D/g,'').padStart(14,'0').slice(-14);
+  const n=splitName(e),id=String(x.id||'').replace(/\D/g,'');
+  const issues=[];
+  if(!(id.length===13&&luhnOK(id))&&!(x.passport&&x.country))issues.push(id?'ID number fails check':'No ID or passport');
+  if(!x.taxNo)issues.push('No tax number');else if(!taxRefOK(x.taxNo))issues.push('Tax number looks wrong');
+  if(!x.street||!x.city||!x.code)issues.push('Residential address incomplete');
+  if(!dobOf(e))issues.push('No date of birth');
+  return{e,ty,period,type,no,gross,paye,uif,sdl,total:r2(paye+uif+sdl),start,end,weeks,nature:(id||x.passport)?'A':'B',id,n,issues,opening:!!o.gross,reason:type==='IT3(a)'?'02':''};
+}
+function certs(ty,period){
+  const a=tyStart(ty),b=period==='interim'?(ty-1)+'-08-31':tyEnd(ty);
+  const base=payTotals(a,b).filter(t=>onPayroll(t.e)&&t.taxGross>0);
+  S.emps.forEach(e=>{const o=(etax(e).ytd||{})[ty];if(o&&+o.gross&&onPayroll(e)&&!base.some(t=>t.e.id===e.id))base.push({e,taxGross:0,paye:0,uifEe:0,uifEr:0,sdl:0,first:'',last:''})});
+  return base.map(t=>certFor(t,ty,period)).sort((x,y)=>(x.e.no??1e9)-(y.e.no??1e9));
+}
+function employerIssues(){const s=SS(),o=[];
+  if(!/^7\d{9}$/.test(String(s.payeRef).replace(/\s/g,'')))o.push('PAYE reference (10 digits, starts with 7)');
+  if(s.sdl&&!/^L\d{9}$/i.test(String(s.sdlRef).replace(/\s/g,'')))o.push('SDL reference (L + 9 digits)');
+  if(!/^U\d{9}$/i.test(String(s.uifRef).replace(/\s/g,'')))o.push('UIF reference (U + 9 digits)');
+  if(!/^[A-Z0-9]{5}$/i.test(s.sic7||''))o.push('SIC7 code (5 characters)');
+  if(!s.contactFirst||!s.contactSurname)o.push('Contact person name');if(!s.tel&&!s.cell)o.push('Contact phone');
+  if(!s.addrStreet||!/^\d{4}$/.test(s.addrCode||'')||!(s.addrCity||s.addrSuburb))o.push('Business address (street, town, 4-digit postal code)');
+  return o}
+/* e@syFile import file (SARS PAYE BRS employer reconciliation) */
+function easyfileCSV(ty,period,mode){
+  const s=SS(),q=v=>'"'+String(v??'').replace(/[",|]/g,' ').replace(/^\s+/,'').trim()+'"',num=v=>String(v).replace(/\D/g,'');
+  const kv=[];const add=(c,v,quote=true)=>{if(v===''||v==null)return;kv.push(c+','+(quote?q(v):v))};
+  const lines=[];let total=0;
+  add(2010,s.trading||S.settings.company);add(2015,mode==='LIVE'?'LIVE':'TEST');add(2020,num(s.payeRef),false);
+  if(s.sdl&&s.sdlRef)add(2022,String(s.sdlRef).toUpperCase().replace(/\s/g,''));if(s.uifRef)add(2024,String(s.uifRef).toUpperCase().replace(/\s/g,''));
+  add(2025,s.contactFirst);add(2036,s.contactSurname);add(2038,s.contactPos);add(2026,s.tel);add(2040,s.cell);add(2027,s.email);
+  add(2028,'In-house');add(2029,'In-house');add(2030,ty,false);add(2031,period==='interim'?(ty-1)+'08':ty+'02',false);
+  add(2082,String(s.sic7||'').toUpperCase());add(2037,'N');add(2063,s.addrNo);add(2064,s.addrStreet);add(2065,s.addrSuburb);add(2066,s.addrCity);add(2080,s.addrCode);add(2081,'ZA');
+  kv.push('9999');lines.push(kv.join(','));
+  const cs=certs(ty,period);
+  for(const c of cs){kv.length=0;const x=etax(c.e);
+    add(3010,c.no);add(3015,c.type);add(3020,c.nature);add(3025,ty,false);add(3026,'N');
+    add(3030,c.n.surname);add(3040,c.n.first.split(/\s+/).slice(0,2).join(' '));add(3050,(c.n.first.split(/\s+/).map(w=>w[0]).join('')).toUpperCase().slice(0,5));
+    if(c.id)add(3060,c.id,false);else if(x.passport){add(3070,x.passport);add(3075,String(x.country||'').toUpperCase())}
+    if(dobOf(c.e))add(3080,dobOf(c.e).replace(/-/g,''),false);if(x.taxNo)add(3100,num(x.taxNo),false);
+    add(3263,String(s.sic7||'').toUpperCase());if(x.cell)add(3138,x.cell);
+    add(3146,s.addrNo);add(3147,s.addrStreet);add(3148,s.addrSuburb);add(3149,s.addrCity);add(3150,s.addrCode);add(3151,'ZA');
+    add(3160,c.e.no??c.e.id);add(3170,c.start.replace(/-/g,''),false);add(3180,c.end.replace(/-/g,''),false);
+    add(3200,(+s.periods||52).toFixed(4),false);add(3210,c.weeks.toFixed(4),false);
+    add(3213,x.streetNo);add(3214,x.street);add(3215,x.suburb);add(3216,x.city);add(3217,x.code);add(3285,'ZA');
+    add(3240,0,false);
+    const g=Math.floor(c.gross);add(3601,g,false);add(3699,g,false);total+=g*2;
+    if(c.type==='IRP5'){add(4102,c.paye.toFixed(2),false);total+=c.paye}
+    if(c.uif>0){add(4141,c.uif.toFixed(2),false);total+=c.uif}
+    if(s.sdl&&s.sdlRef){add(4142,c.sdl.toFixed(2),false);total+=c.sdl}
+    if(c.total>0){add(4149,c.total.toFixed(2),false);total+=c.total}
+    if(c.type==='IT3(a)')add(4150,'02',false);
+    kv.push('9999');lines.push(kv.join(','));
+  }
+  lines.push(`6010,${cs.length+1},6030,${total.toFixed(2)},9999`);
+  return{text:lines.join('\r\n'),count:cs.length};
+}
+/* ---------- SARS views ---------- */
+function vSars(app){
+  const s=SS();UI.sarsTab=UI.sarsTab||'emp201';UI.sarsTY=UI.sarsTY||taxYearOf(todayISO());
+  const tabs=[['emp201','EMP201 · monthly'],['emp501','EMP501 · reconciliation'],['irp5','IRP5 / IT3(a)'],['setup','Setup & tax tables']];
+  const ei=employerIssues();
+  app.innerHTML=`<div class="row"><div><h1>SARS</h1><div class="muted">PAYE, UIF and SDL are calculated on payslips from <b>${fmtDL(s.start)}</b>. Tax year ${UI.sarsTY-1}/${String(UI.sarsTY).slice(2)}.</div></div><span class="sp"></span>
+   <select data-act="sarsty">${[taxYearOf(todayISO())+1,taxYearOf(todayISO()),taxYearOf(todayISO())-1].map(y=>`<option value="${y}" ${y==UI.sarsTY?'selected':''}>Tax year ${y-1}/${String(y).slice(2)}</option>`).join('')}</select></div>
+  <div class="seg sec" style="margin-top:14px">${tabs.map(([k,l])=>`<button class="${UI.sarsTab===k?'on':''}" data-act="sarstab" data-v="${k}">${l}</button>`).join('')}</div>
+  ${ei.length&&UI.sarsTab!=='setup'?`<div class="banner sec">Employer details missing for SARS: ${ei.map(esc).join(', ')}. <a href="#" data-act="sarstab" data-v="setup">Complete setup →</a></div>`:''}
+  <div id="sarsBody" class="sec"></div>`;
+  ({emp201:sarsEmp201,emp501:sarsEmp501,irp5:sarsIrp5,setup:sarsSetup})[UI.sarsTab]($('#sarsBody'));
+}
+function sarsEmp201(el){
+  const ty=UI.sarsTY,ms=monthsOfTY(ty),cur=todayISO().slice(0,7);
+  UI.sarsMonth=UI.sarsMonth&&ms.includes(UI.sarsMonth)?UI.sarsMonth:(ms.includes(cur)?cur:ms[0]);
+  const all=ms.map(emp201),E=all[ms.indexOf(UI.sarsMonth)],pay=SS().payments[UI.sarsMonth]||{};
+  el.innerHTML=`<div class="tablewrap"><table><thead><tr><th>Month</th><th class="num">Taxable pay</th><th class="num">PAYE</th><th class="num">SDL</th><th class="num">UIF</th><th class="num">ETI</th><th class="num">Total due</th><th>Due date</th><th class="num">Paid</th><th>Status</th></tr></thead><tbody>
+  ${all.map(m=>{const p=SS().payments[m.ym]||{},paid=+p.amt||0,diff=r2(m.total-paid);return `<tr style="cursor:pointer" data-act="sarsmonth" data-v="${m.ym}" ${m.ym===UI.sarsMonth?'class="selrow"':''}><td><b>${ymLabel(m.ym)}</b></td><td class="num">${m.gross?money(m.gross):''}</td><td class="num">${m.paye?money(m.paye):''}</td><td class="num">${m.sdl?money(m.sdl):''}</td><td class="num">${m.uif?money(m.uif):''}</td><td class="num">${money(0)}</td><td class="num"><b>${m.total?money(m.total):''}</b></td><td>${m.total?fmtD(m.due)+' '+m.due.slice(0,4):''}</td><td class="num">${paid?money(paid):''}</td><td>${!m.total&&!paid?'<span class="muted">—</span>':Math.abs(diff)<0.01?'<span class="pill p-in">paid</span>':paid?`<span class="pill p-warn">${diff>0?'short':'over'} ${money(Math.abs(diff))}</span>`:m.due<todayISO()?'<span class="pill p-abs">overdue</span>':'<span class="pill p-out">open</span>'}</td></tr>`}).join('')}
+  </tbody></table></div>
+  <div class="panel sec"><div class="row"><h2 style="margin:0">EMP201 – ${ymLabel(E.ym)}</h2><span class="sp"></span><button class="btn pri" data-act="print201">🖨 Print EMP201</button></div>
+   <div class="kpis"><div class="kpi"><span>PAYE</span><b style="font-size:20px">${money(E.paye)}</b></div><div class="kpi"><span>SDL</span><b style="font-size:20px">${money(E.sdl)}</b></div><div class="kpi"><span>UIF (1% + 1%)</span><b style="font-size:20px">${money(E.uif)}</b></div><div class="kpi"><span>ETI claimed</span><b style="font-size:20px">${money(0)}</b></div><div class="kpi"><span>Total payable</span><b style="font-size:20px;color:var(--acc)">${money(E.total)}</b></div></div>
+   <div class="muted" style="font-size:12px;margin-bottom:10px">Capture these figures on SARS eFiling (EMP201) by <b>${fmtDL(E.due)}</b> and pay using the payment reference (PRN) eFiling gives you. Weeks are counted in the month of their pay day (Thursday).</div>
+   <div class="row"><label class="f">Amount paid to SARS<input type="number" step="0.01" data-pay="amt" value="${pay.amt||''}" placeholder="${E.total.toFixed(2)}"></label><label class="f">Date paid<input type="date" data-pay="date" value="${pay.date||''}"></label><label class="f" style="flex:1">PRN (payment reference)<input type="text" data-pay="prn" value="${esc(pay.prn||'')}"></label></div>
+   <table style="margin-top:14px"><thead><tr><th>No</th><th>Employee</th><th class="num">Taxable pay</th><th class="num">PAYE</th><th class="num">UIF employee</th><th class="num">UIF employer</th><th class="num">SDL</th></tr></thead><tbody>
+   ${E.rows.map(t=>`<tr><td>${t.e.no??''}</td><td>${esc(t.e.name)}</td><td class="num">${money(t.taxGross)}</td><td class="num">${money(t.paye)}</td><td class="num">${money(t.uifEe)}</td><td class="num">${money(t.uifEr)}</td><td class="num">${money(t.sdl)}</td></tr>`).join('')||'<tr><td colspan=7 class="muted">No taxable pay in this month (payroll tax starts '+fmtD(SS().start)+' '+SS().start.slice(0,4)+').</td></tr>'}
+   </tbody></table></div>`;
+}
+function emp501Data(ty,period){
+  const ms=monthsOfTY(ty).slice(0,period==='interim'?6:12),m=ms.map(emp201);
+  const cs=certs(ty,period),open=cs.filter(c=>c.opening);
+  const sum=(arr,k)=>r2(arr.reduce((a,x)=>a+(+x[k]||0),0));
+  const paid=r2(ms.reduce((a,ym)=>a+(+(SS().payments[ym]||{}).amt||0),0));
+  return{ms,m,cs,emp201:{paye:sum(m,'paye'),sdl:sum(m,'sdl'),uif:sum(m,'uif'),total:sum(m,'total')},cert:{paye:sum(cs,'paye'),sdl:sum(cs,'sdl'),uif:sum(cs,'uif'),total:sum(cs,'total'),gross:sum(cs,'gross')},paid,open:open.length};
+}
+function sarsEmp501(el){
+  const ty=UI.sarsTY;UI.sarsPeriod=UI.sarsPeriod||'annual';const D=emp501Data(ty,UI.sarsPeriod);
+  const row=(l,a,b,c)=>`<tr><td>${l}</td><td class="num">${money(a)}</td><td class="num">${money(b)}</td><td class="num">${c==null?'':money(c)}</td><td>${Math.abs(a-b)<0.01&&(c==null||Math.abs(a-c)<0.01)?'<span class="pill p-in">balanced</span>':'<span class="pill p-warn">difference</span>'}</td></tr>`;
+  el.innerHTML=`<div class="row"><div class="seg"><button class="${UI.sarsPeriod==='interim'?'on':''}" data-act="sarsperiod" data-v="interim">Interim (Mar–Aug ${ty-1})</button><button class="${UI.sarsPeriod==='annual'?'on':''}" data-act="sarsperiod" data-v="annual">Annual (Mar ${ty-1} – Feb ${ty})</button></div><span class="sp"></span><button class="btn pri" data-act="print501">🖨 Print EMP501 summary</button></div>
+  <div class="muted" style="font-size:12px;margin:10px 0">Submit via e@syFile: interim by end October, annual by 31 May. The certificates and the EMP201s must balance before SARS accepts it.</div>
+  <div class="tablewrap"><table><thead><tr><th></th><th class="num">EMP201 declared</th><th class="num">Certificates (IRP5/IT3a)</th><th class="num">Payments recorded</th><th></th></tr></thead><tbody>
+   ${row('PAYE',D.emp201.paye,D.cert.paye)}${row('SDL',D.emp201.sdl,D.cert.sdl)}${row('UIF',D.emp201.uif,D.cert.uif)}${row('<b>Total</b>',D.emp201.total,D.cert.total,D.paid)}
+  </tbody></table></div>
+  ${D.open?`<div class="banner sec">${D.open} certificate(s) include opening figures from your previous payroll (before ${fmtD(SS().start)}). Those amounts were declared on EMP201s outside this app, so the certificate totals will be higher than the EMP201 column here – that is expected.</div>`:''}
+  <div class="tablewrap sec"><table><thead><tr><th>Month</th><th class="num">PAYE</th><th class="num">SDL</th><th class="num">UIF</th><th class="num">Total</th><th class="num">Paid</th><th>Date</th><th>PRN</th></tr></thead><tbody>
+   ${D.m.map(x=>{const p=SS().payments[x.ym]||{};return `<tr><td>${ymLabel(x.ym)}</td><td class="num">${money(x.paye)}</td><td class="num">${money(x.sdl)}</td><td class="num">${money(x.uif)}</td><td class="num"><b>${money(x.total)}</b></td><td class="num">${p.amt?money(+p.amt):''}</td><td>${p.date||''}</td><td>${esc(p.prn||'')}</td></tr>`}).join('')}
+  </tbody></table></div>
+  <div class="muted sec" style="font-size:12px">${D.cs.length} employee certificates · gross remuneration ${money(D.cert.gross)}. Create the certificates and the e@syFile file under <a href="#" data-act="sarstab" data-v="irp5">IRP5 / IT3(a)</a>.</div>`;
+}
+function sarsIrp5(el){
+  const ty=UI.sarsTY;UI.sarsPeriod=UI.sarsPeriod||'annual';const cs=certs(ty,UI.sarsPeriod),ei=employerIssues();
+  const bad=cs.filter(c=>c.issues.length).length;
+  el.innerHTML=`<div class="row"><div class="seg"><button class="${UI.sarsPeriod==='interim'?'on':''}" data-act="sarsperiod" data-v="interim">Interim (Mar–Aug)</button><button class="${UI.sarsPeriod==='annual'?'on':''}" data-act="sarsperiod" data-v="annual">Annual</button></div><span class="sp"></span>
+   <button class="btn" data-act="printcerts">🖨 Print all certificates</button>
+   <select id="efmode"><option value="TEST">TEST file</option><option value="LIVE">LIVE file</option></select><button class="btn pri" data-act="easyfile">⬇ e@syFile import file</button></div>
+  <div class="banner sec" style="${bad||ei.length?'':'display:none'}">${bad?`${bad} of ${cs.length} employees have missing tax details – open the person under People → SARS / tax details. `:''}${ei.length?'Employer setup incomplete. ':''}You can still export; e@syFile will show the errors so you can fix them there.</div>
+  <div class="tablewrap sec"><table><thead><tr><th>No</th><th>Employee</th><th>Certificate</th><th>Period</th><th class="num">Weeks</th><th class="num">Gross (3601)</th><th class="num">PAYE (4102)</th><th class="num">UIF (4141)</th><th class="num">SDL (4142)</th><th>Check</th><th></th></tr></thead><tbody>
+  ${cs.map(c=>`<tr><td>${c.e.no??''}</td><td><b>${esc(c.e.name)}</b>${c.opening?' <span class="pill p-done">+ opening</span>':''}</td><td><span class="pill ${c.type==='IRP5'?'p-in':'p-out'}">${c.type}</span>${c.reason?' <small class="muted">reason 02</small>':''}<div class="mono muted" style="font-size:10px">${c.no}</div></td><td>${fmtD(c.start)} – ${fmtD(c.end)}</td><td class="num">${c.weeks}</td><td class="num">${money(Math.floor(c.gross))}</td><td class="num">${money(c.paye)}</td><td class="num">${money(c.uif)}</td><td class="num">${money(c.sdl)}</td><td>${c.issues.length?`<span class="pill p-warn" title="${esc(c.issues.join('\n'))}">${c.issues.length} issue${c.issues.length>1?'s':''}</span>`:'<span class="pill p-in">ok</span>'}</td><td><button class="btn sm" data-act="printcert" data-v="${c.e.id}">🖨</button> <button class="btn sm ghost" data-act="emp" data-v="${c.e.id}">✎</button></td></tr>`).join('')||'<tr><td colspan=11 class="empty">No taxable remuneration in this period.</td></tr>'}
+  </tbody></table></div>
+  <div class="muted sec" style="font-size:12px;line-height:1.6">IRP5 is issued when PAYE was deducted, IT3(a) (reason 02 – below tax threshold) when no PAYE was deducted. Import the file in e@syFile under <i>Employer → Import</i>, check the certificates there, then submit the EMP501. Postal address and banking type can be completed in e@syFile if it asks (this app records pay method as “not paid by electronic transfer”).</div>`;
+}
+function sarsSetup(el){
+  const s=SS(),ty=UI.sarsTY,T=s.tables[ty];
+  const f=(k,l,ph='',w='')=>`<label class="f" ${w}>${l}<input type="text" data-sars="${k}" value="${esc(s[k]||'')}" placeholder="${ph}"></label>`;
+  el.innerHTML=`<div class="grid2">
+   <div class="panel"><h2>Employer (SARS registration)</h2><div class="grid2">${f('trading','Trading name')}${f('payeRef','PAYE reference no','7xxxxxxxxx')}${f('sdlRef','SDL reference no','Lxxxxxxxxx')}${f('uifRef','UIF reference no','Uxxxxxxxxx')}${f('sic7','SIC7 code','e.g. 25110')}<label class="f">Payroll tax starts<input type="date" data-sars="start" value="${s.start}"></label></div>
+   <label class="row" style="margin-top:12px"><input type="checkbox" data-sars="sdl" ${s.sdl?'checked':''}> Pay SDL (1% – annual payroll above R500 000)</label></div>
+   <div class="panel"><h2>Contact person &amp; address</h2><div class="grid2">${f('contactFirst','First name')}${f('contactSurname','Surname')}${f('contactPos','Position','Owner')}${f('tel','Business phone')}${f('cell','Cell')}${f('email','E-mail')}${f('addrNo','Street no')}${f('addrStreet','Street')}${f('addrSuburb','Suburb')}${f('addrCity','Town / city')}${f('addrCode','Postal code','4 digits')}</div></div>
+  </div>
+  <div class="panel sec"><div class="row"><h2 style="margin:0">Tax tables · ${ty-1}/${String(ty).slice(2)}</h2><span class="sp"></span>${T?'':`<button class="btn pri sm" data-act="addtable" data-v="${ty}">+ Create ${ty-1}/${String(ty).slice(2)} table (copy latest)</button>`}</div>
+  ${T?`<div class="muted" style="font-size:12px;margin:8px 0">Change these when SARS publishes new tables (Budget speech in February). PAYE per week = tax on (weekly pay × 52) − rebates, divided by 52.</div>
+   <table id="ttab"><thead><tr><th>Taxable income above (R)</th><th>Base tax (R)</th><th>Rate on the excess (%)</th></tr></thead><tbody>${T.brackets.map((b,i)=>`<tr><td><input type="number" data-br="${i}" data-c="0" value="${b[0]}"></td><td><input type="number" data-br="${i}" data-c="1" value="${b[1]}"></td><td><input type="number" step="0.1" data-br="${i}" data-c="2" value="${b[2]}"></td></tr>`).join('')}</tbody></table>
+   <div class="grid3" style="margin-top:12px">${[['primary','Primary rebate'],['secondary','Secondary rebate (65+)'],['tertiary','Tertiary rebate (75+)'],['uifCeilingMonth','UIF ceiling per month'],['uifRate','UIF rate % (each side)'],['sdlRate','SDL rate %']].map(([k,l])=>`<label class="f">${l}<input type="number" step="0.01" data-tt="${k}" value="${T[k]}"></label>`).join('')}</div>
+   <div class="row" style="margin-top:12px"><button class="btn pri" data-act="savetable" data-v="${ty}">Save tax table</button>${ty===2027?`<button class="btn ghost" data-act="resettable">Reset to official 2026/27 figures</button>`:''}</div>`:`<div class="muted" style="margin-top:8px">No table for this tax year yet – the app uses the latest table it has.</div>`}</div>
+  <div class="panel sec"><h2>Checklist</h2><ul style="line-height:1.8;margin:0;padding-left:18px">
+   <li>Weekly: print payslips (PAYE &amp; UIF deducted automatically for everyone except subcontractors / people marked “not on payroll”).</li>
+   <li>Monthly by the 7th: file EMP201 on eFiling with the figures on the EMP201 tab and pay; record the payment there.</li>
+   <li>Interim EMP501 (Mar–Aug) by end October, annual EMP501 (Mar–Feb) by 31 May: export the e@syFile file, import, check, submit, then give each employee their IRP5/IT3(a).</li>
+   <li>For every employee capture ID number, tax number and residential address under People → SARS / tax details.</li></ul>
+   <div class="muted" style="font-size:12px;margin-top:10px">Not included: ETI claims, medical aid tax credits, retirement fund deductions, fringe benefits and tax directives. Ask if you need any of these.</div></div>`;
+}
+function certHTML(c){const s=SS(),x=etax(c.e);
+  const r=(a,b)=>`<tr><th style="width:38%">${a}</th><td>${b??''}</td></tr>`;
+  return `<div class="slip"><table style="width:100%;border:0"><tr><td style="border:0"><h3>EMPLOYEE TAX CERTIFICATE – ${c.type}</h3>Tax year ${c.ty-1}/${c.ty} · ${c.period==='interim'?'Interim (Mar–Aug)':'Annual'}</td><td style="border:0;text-align:right"><b>Certificate no</b><br><span style="font-family:monospace">${c.no}</span></td></tr></table>
+  <table style="width:100%;margin-top:10px">${r('Employer',esc(s.trading||S.settings.company))}${r('PAYE reference',esc(s.payeRef))}${r('SDL / UIF reference',esc((s.sdlRef||'—')+' / '+(s.uifRef||'—')))}${r('Employer address',esc([s.addrNo,s.addrStreet,s.addrSuburb,s.addrCity,s.addrCode].filter(Boolean).join(' ')))}</table>
+  <table style="width:100%;margin-top:10px">${r('Surname',esc(c.n.surname))}${r('First names',esc(c.n.first))}${r(c.id?'ID number':'Passport / country',esc(c.id||((x.passport||'')+' '+(x.country||''))))}${r('Date of birth',dobOf(c.e))}${r('Income tax number',esc(x.taxNo||''))}${r('Employee number',c.e.no??'')}${r('Residential address',esc([x.streetNo,x.street,x.suburb,x.city,x.code].filter(Boolean).join(' ')))}${r('Period employed',c.start+' to '+c.end)}${r('Pay periods in year / worked',(+s.periods||52)+' / '+c.weeks)}</table>
+  <table style="width:100%;margin-top:10px"><tr><th>Code</th><th>Income</th><th style="text-align:right">Amount</th></tr><tr><td>3601</td><td>Income (taxable)</td><td style="text-align:right">${money(Math.floor(c.gross))}</td></tr><tr><td>3699</td><td>Gross remuneration</td><td style="text-align:right"><b>${money(Math.floor(c.gross))}</b></td></tr></table>
+  <table style="width:100%;margin-top:10px"><tr><th>Code</th><th>Deductions / contributions</th><th style="text-align:right">Amount</th></tr>${c.type==='IRP5'?`<tr><td>4102</td><td>PAYE</td><td style="text-align:right">${money(c.paye)}</td></tr>`:''}<tr><td>4141</td><td>UIF contribution (employee + employer)</td><td style="text-align:right">${money(c.uif)}</td></tr>${s.sdl?`<tr><td>4142</td><td>SDL contribution</td><td style="text-align:right">${money(c.sdl)}</td></tr>`:''}<tr><td>4149</td><td>Total tax, SDL and UIF</td><td style="text-align:right"><b>${money(c.total)}</b></td></tr>${c.reason?`<tr><td>4150</td><td>Reason no tax deducted</td><td style="text-align:right">02 – below tax threshold</td></tr>`:''}</table>
+  <div style="margin-top:24px;display:flex;justify-content:space-between"><span>Issued: ${fmtDL(todayISO())}</span><span>Employer signature: ____________________</span></div></div>`}
+function prSARS(title,body){return (typeof prDoc==='function')?prDoc(title,`PAYE ref ${esc(SS().payeRef||'—')}`,body):body}
+function print201(){const E=emp201(UI.sarsMonth);
+  doPrint(prSARS('EMP201 – '+ymLabel(E.ym),`<h3>Monthly employer declaration</h3><table><tr><th>PAYE</th><th>SDL</th><th>UIF</th><th>ETI</th><th>Total payable</th><th>Due date</th></tr><tr><td>${money(E.paye)}</td><td>${money(E.sdl)}</td><td>${money(E.uif)}</td><td>${money(0)}</td><td><b>${money(E.total)}</b></td><td>${fmtDL(E.due)}</td></tr></table>
+  <h3>Per employee</h3><table><tr><th>No</th><th>Employee</th><th class="n">Taxable pay</th><th class="n">PAYE</th><th class="n">UIF employee</th><th class="n">UIF employer</th><th class="n">SDL</th></tr>${E.rows.map(t=>`<tr><td>${t.e.no??''}</td><td>${esc(t.e.name)}</td><td class="n">${money(t.taxGross)}</td><td class="n">${money(t.paye)}</td><td class="n">${money(t.uifEe)}</td><td class="n">${money(t.uifEr)}</td><td class="n">${money(t.sdl)}</td></tr>`).join('')}<tr class="tot"><td colspan=2>Total</td><td class="n">${money(E.gross)}</td><td class="n">${money(E.paye)}</td><td class="n">${money(r2(E.uif/2))}</td><td class="n">${money(r2(E.uif/2))}</td><td class="n">${money(E.sdl)}</td></tr></table>`))}
+function print501(){const ty=UI.sarsTY,p=UI.sarsPeriod||'annual',D=emp501Data(ty,p);
+  doPrint(prSARS(`EMP501 ${p==='interim'?'interim':'annual'} reconciliation ${ty-1}/${ty}`,`<h3>Reconciliation</h3><table><tr><th></th><th class="n">EMP201 declared</th><th class="n">Certificates</th><th class="n">Payments</th></tr><tr><td>PAYE</td><td class="n">${money(D.emp201.paye)}</td><td class="n">${money(D.cert.paye)}</td><td></td></tr><tr><td>SDL</td><td class="n">${money(D.emp201.sdl)}</td><td class="n">${money(D.cert.sdl)}</td><td></td></tr><tr><td>UIF</td><td class="n">${money(D.emp201.uif)}</td><td class="n">${money(D.cert.uif)}</td><td></td></tr><tr class="tot"><td>Total</td><td class="n">${money(D.emp201.total)}</td><td class="n">${money(D.cert.total)}</td><td class="n">${money(D.paid)}</td></tr></table>
+  <h3>Monthly declarations</h3><table><tr><th>Month</th><th class="n">PAYE</th><th class="n">SDL</th><th class="n">UIF</th><th class="n">Total</th><th class="n">Paid</th><th>Date</th><th>PRN</th></tr>${D.m.map(x=>{const q=SS().payments[x.ym]||{};return `<tr><td>${ymLabel(x.ym)}</td><td class="n">${money(x.paye)}</td><td class="n">${money(x.sdl)}</td><td class="n">${money(x.uif)}</td><td class="n">${money(x.total)}</td><td class="n">${q.amt?money(+q.amt):''}</td><td>${q.date||''}</td><td>${esc(q.prn||'')}</td></tr>`}).join('')}</table>
+  <h3>Certificates</h3><table><tr><th>Certificate no</th><th>Type</th><th>Employee</th><th class="n">Gross</th><th class="n">PAYE</th><th class="n">UIF</th><th class="n">SDL</th></tr>${D.cs.map(c=>`<tr><td>${c.no}</td><td>${c.type}</td><td>${esc(c.e.name)}</td><td class="n">${money(Math.floor(c.gross))}</td><td class="n">${money(c.paye)}</td><td class="n">${money(c.uif)}</td><td class="n">${money(c.sdl)}</td></tr>`).join('')}<tr class="tot"><td colspan=3>Total (${D.cs.length})</td><td class="n">${money(D.cert.gross)}</td><td class="n">${money(D.cert.paye)}</td><td class="n">${money(D.cert.uif)}</td><td class="n">${money(D.cert.sdl)}</td></tr></table>`))}
+function sarsEmpFields(e){const x=etax(e),ty=taxYearOf(todayISO()),o=(x.ytd||{})[ty]||{};
+  const f=(k,l,ph='')=>`<label class="f">${l}<input type="text" data-tx="${k}" value="${esc(x[k]||'')}" placeholder="${ph}"></label>`;
+  const id=String(x.id||'').replace(/\D/g,'');
+  return `<details class="panel" style="margin-top:12px" ${id||x.taxNo?'':'open'}><summary style="cursor:pointer;font-weight:700">🧾 SARS / tax details ${onPayroll(e)?(id&&luhnOK(id)&&x.taxNo&&x.street?'<span class="pill p-in">complete</span>':'<span class="pill p-warn">incomplete</span>'):'<span class="pill p-out">not on payroll tax</span>'}</summary>
+  <div class="grid3" style="margin-top:12px">${f('id','SA ID number','13 digits')}${f('passport','Passport no (if no SA ID)')}${f('country','Passport country (3 letters)','e.g. ZWE')}
+  ${f('taxNo','Income tax number','10 digits')}${f('surname','Surname (for SARS)',splitName(e).surname)}${f('first','First names',splitName(e).first)}
+  <label class="f">Date of birth<input type="date" data-tx="dob" value="${x.dob||dobOf(e)||''}"></label>${f('cell','Cell number')}<span></span>
+  ${f('streetNo','Street no')}${f('street','Street / farm')}${f('suburb','Suburb')}${f('city','Town / city')}${f('code','Postal code')}</div>
+  <div class="row" style="margin-top:10px;gap:18px"><label class="row"><input type="checkbox" data-tx="noTax" ${x.noTax?'checked':''}> Not on PAYE/UIF (independent contractor)</label><label class="row"><input type="checkbox" data-tx="uifExempt" ${x.uifExempt?'checked':''}> UIF exempt (works under 24 h a month)</label></div>
+  ${e.type==='Subcontractor'?'<div class="muted" style="font-size:12px;margin-top:6px">Type is Subcontractor, so no PAYE/UIF is deducted.</div>':''}
+  <div class="muted" style="font-size:12px;margin-top:12px"><b>Opening figures ${ty-1}/${String(ty).slice(2)}</b> – pay and deductions from your previous payroll before ${fmtD(SS().start)} (go onto the annual IRP5).</div>
+  <div class="grid3" style="margin-top:6px">${[['gross','Gross pay'],['paye','PAYE'],['uif','UIF (employee + employer)'],['sdl','SDL']].map(([k,l])=>`<label class="f">${l}<input type="number" step="0.01" data-ytd="${k}" data-ty="${ty}" value="${o[k]||''}"></label>`).join('')}</div></details>`}
+function readSarsEmpFields(m,e){const x={...etax(e)};
+  m.querySelectorAll('[data-tx]').forEach(i=>{x[i.dataset.tx]=i.type==='checkbox'?i.checked:i.value.trim()});
+  if(x.dob&&x.dob===dobOf({tax:{id:x.id}}))delete x.dob;
+  m.querySelectorAll('[data-ytd]').forEach(i=>{x.ytd=x.ytd||{};const ty=i.dataset.ty;x.ytd[ty]=x.ytd[ty]||{};x.ytd[ty][i.dataset.ytd]=+i.value||0});
+  return x}
+
 /* ---------- SETTINGS ---------- */
 function vSettings(app){
   const s=S.settings;
@@ -1212,13 +1451,26 @@ document.addEventListener('click',async ev=>{
     case 'emp':empModal(v);break;
     case 'newemp':empModal('');break;
     case 'saveemp':{const m=t.closest('.modal'),g=s=>m.querySelector(s).value.trim();
-      const d={no:+g('#pno')||null,name:g('#pn')||'New person',nick:g('#pk'),role:g('#pr'),type:g('#pt'),rate:+g('#prt')||0,start:g('#ps'),end:g('#pe'),color:g('#pc'),endNote:g('#pnote'),active:m.querySelector('#pa').checked};
+      const d={no:+g('#pno')||null,name:g('#pn')||'New person',nick:g('#pk'),role:g('#pr'),type:g('#pt'),rate:+g('#prt')||0,start:g('#ps'),end:g('#pe'),color:g('#pc'),endNote:g('#pnote'),active:m.querySelector('#pa').checked,tax:readSarsEmpFields(m,v?emp(v):{})};
       if(v)Object.assign(emp(v),d);else S.emps.push({id:'e'+uid(),...d});save();closeModal();render();break}
     case 'delemp':if(confirm('Delete this person?')){S.emps=S.emps.filter(e=>e.id!==v);save();closeModal();render()}break;
     case 'range':UI.range=v;render();break;
     case 'csvrange':{const[a,b]=rangeOf();dl(`time-entries_${a}_to_${b}.csv`,entriesCSV(a,b));break}
     case 'csvall':dl('time-entries-all.csv',entriesCSV());break;
     case 'pw':UI.payWeek=v==='0'?weekStart(todayISO()):addDays(UI.payWeek,7*+v);render();break;
+    case 'sarstab':ev.preventDefault();UI.sarsTab=v;render();break;
+    case 'sarsmonth':UI.sarsMonth=v;render();break;
+    case 'sarsperiod':UI.sarsPeriod=v;render();break;
+    case 'print201':print201();break;
+    case 'print501':print501();break;
+    case 'printcert':{const c=certs(UI.sarsTY,UI.sarsPeriod||'annual').find(c=>c.e.id===v);if(c)doPrint(certHTML(c));break}
+    case 'printcerts':{const cs=certs(UI.sarsTY,UI.sarsPeriod||'annual');if(!cs.length)return toast('No certificates');doPrint(cs.map(certHTML).join(''));break}
+    case 'easyfile':{const mode=$('#efmode').value,p=UI.sarsPeriod||'annual',f=easyfileCSV(UI.sarsTY,p,mode);if(!f.count)return toast('No certificates to export');
+      if(mode==='LIVE'&&employerIssues().length&&!confirm('Employer setup is incomplete. Export anyway?'))return;
+      dl(`EMP501_${p}_${UI.sarsTY}_${mode}_${todayISO()}.csv`,f.text,'text/csv');toast(f.count+' certificates exported');break}
+    case 'addtable':{const s=SS(),ks=Object.keys(s.tables).sort();s.tables[v]=JSON.parse(JSON.stringify(s.tables[ks[ks.length-1]]));s.tables[v].label=(v-1)+'/'+v+' (copied – update!)';save();render();break}
+    case 'savetable':{const T=SS().tables[v],m=$('#sarsBody');m.querySelectorAll('[data-br]').forEach(i=>{T.brackets[+i.dataset.br][+i.dataset.c]=+i.value||0});m.querySelectorAll('[data-tt]').forEach(i=>{T[i.dataset.tt]=+i.value||0});save();render();toast('Tax table saved');break}
+    case 'resettable':if(confirm('Reset the 2026/27 table to the official figures?')){SS().tables['2027']=taxTable2027();save();render()}break;
     case 'print1':{const r=payRows(UI.payWeek).find(r=>r.e.id===v);doPrint(slipHTML(r,UI.payWeek));break}
     case 'printall':{const rs=payRows(UI.payWeek);if(!rs.length)return toast('Nothing to print');doPrint(rs.map(r=>slipHTML(r,UI.payWeek)).join(''));break}
     case 'backup':dl(`dagregister-backup-${todayISO()}.json`,JSON.stringify(S),'application/json');break;
@@ -1233,6 +1485,9 @@ document.addEventListener('input',ev=>{
 });
 document.addEventListener('change',ev=>{
   const t=ev.target;
+  if(t.dataset.act==='sarsty'){UI.sarsTY=+t.value;render();return}
+  if(t.dataset.sars){const s=SS();s[t.dataset.sars]=t.type==='checkbox'?t.checked:t.value.trim();save();toast('Saved');if(t.dataset.sars==='start'||t.dataset.sars==='sdl')render();return}
+  if(t.dataset.pay){const s=SS(),ym=UI.sarsMonth;s.payments[ym]=s.payments[ym]||{};s.payments[ym][t.dataset.pay]=t.value.trim();save();render();return}
   if(t.dataset.cell){const[e,d]=t.dataset.cell.split('|');if(!setCellHours(e,d,t.value.trim())){cellModal(e,d);toast('Split over several jobs – edit lines here')}else render();return}
   if(t.dataset.act==='wkpick'&&t.value){UI.week=weekStart(t.value);render()}
   if(t.dataset.act==='from'){UI.from=t.value;render()}

@@ -263,8 +263,8 @@ function canon(v){
 }
 const SECRET_EMP=e=>!!e&&(e.payType==='monthly'||(e.payHist||[]).some(h=>h.type==='monthly'));
 function splitEmp(x){const pub={...x},tax={...(x.tax||{})};delete pub.salary;delete pub.rate;delete pub.pov;delete pub.otHourly;pub.payHist=(x.payHist||[]).map(h=>({from:h.from,type:h.type}));
-  const sec={salary:x.salary,payHist:x.payHist,rate:x.rate,rec:tax.rec,ytd:tax.ytd,pov:x.pov,otHourly:x.otHourly};delete tax.rec;delete tax.ytd;pub.tax=tax;return{pub,sec}}
-function mergeSec(e,sec){if(!sec)return;e.salary=sec.salary;if(sec.payHist)e.payHist=sec.payHist;e.rate=sec.rate;e.pov=sec.pov;e.otHourly=sec.otHourly;e.tax={...(e.tax||{}),rec:sec.rec,ytd:sec.ytd}}
+  const sec={salary:x.salary,payHist:x.payHist,rate:x.rate,rec:tax.rec,ytd:tax.ytd,medAmt:tax.medAmt,pov:x.pov,otHourly:x.otHourly};delete tax.rec;delete tax.ytd;delete tax.medAmt;pub.tax=tax;return{pub,sec}}
+function mergeSec(e,sec){if(!sec)return;e.salary=sec.salary;if(sec.payHist)e.payHist=sec.payHist;e.rate=sec.rate;e.pov=sec.pov;e.otHourly=sec.otHourly;e.tax={...(e.tax||{}),rec:sec.rec,ytd:sec.ytd,medAmt:sec.medAmt}}
 function toRecs(s){
   const m=new Map(),put=(k,id,d)=>m.set(k+SEP+id,canon(d)),own=typeof isOwner==='function'&&isOwner(),sec=new Map();
   s.emps.forEach(x=>{if(SECRET_EMP(x)){const p=splitEmp(x);sec.set(x.id,x);put('emp',x.id,p.pub);if(own)put('sec',x.id,p.sec)}else put('emp',x.id,x)});
@@ -1193,7 +1193,7 @@ function buildRow(e,key){
   let paye=0,medCredit=0;
   if(tOn&&(reg+irr)>0){
     const age=ageAt(e,tyEnd(ty)),meth=s.payeMethod||'month';
-    const mem=+etax(e).medMembers||0,medOn=mem&&(ded.some(x=>x.code==='4005')||er.some(x=>x.code==='4474')),medMonth=medOn?((+T.med1||0)+(mem>=2?(+T.med2||0):0)+Math.max(0,mem-2)*(+T.medAdd||0)):0;
+    const mem=+etax(e).medMembers||0,medOn=mem&&(ded.some(x=>x.code==='4005')||er.some(x=>x.code==='4474')||!!etax(e).medPrivate),medMonth=medOn?((+T.med1||0)+(mem>=2?(+T.med2||0):0)+Math.max(0,mem-2)*(+T.medAdd||0)):0;
     if(meth==='month'){ // payroll-month method: tax on this payroll month's pay (weekly pays in the month added together) at the monthly rate, less PAYE already deducted this month
       let pReg=0,pIrr=0,pRet=0,pPaye=0,k=1,Wm=1;
       if(!monthly){const wk=weekKeysInMonth(payMonthOf(payDate));Wm=Math.max(1,wk.length);k=Math.max(1,wk.indexOf(key)+1);for(const kk of wk)if(kk<key){const pr=rowCached(e,kk);if(pr.tOn){pReg+=pr._reg;pIrr+=pr._irr;pRet+=pr._ret;pPaye+=pr.paye}}}
@@ -1231,7 +1231,7 @@ function buildRow(e,key){
   const codes={};earn.forEach(x=>codes[x.code]=r2((codes[x.code]||0)+x.amt));ded.forEach(x=>{if(x.code!=='OTH')codes[x.code]=r2((codes[x.code]||0)+x.amt)});er.forEach(x=>codes[x.code]=r2((codes[x.code]||0)+x.amt));
   if(uOn)codes['4141']=r2(uif*2);if(medCredit&&tOn)codes['4116']=medCredit;
   return{e,key,monthly,a,b,payDate,P,label:monthly?MON[+key.slice(6,8)-1]+' '+key.slice(1,5):`Week ${weekNo(key.slice(1))} · ${key.slice(1,5)}`,
-    _reg:reg,_irr:irr,_ret:retire,ov,payeCalc,uifCalc,earn,ded,er,codes,hours,ordH,otH,days,gross,taxable:r2(taxable),nonTax:r2(nonTax),paye,uifEe:uif,uifEr:uif,sdl,tOn,uOn,on:tOn||uOn,
+    _reg:reg,_irr:irr,_ret:retire,ov,payeCalc,uifCalc,medCredit:tOn?medCredit:0,earn,ded,er,codes,hours,ordH,otH,days,gross,taxable:r2(taxable),nonTax:r2(nonTax),paye,uifEe:uif,uifEr:uif,sdl,tOn,uOn,on:tOn||uOn,
     loan:L,repay:L.repay,net:r2(preNet-L.repay),items:periodItems(e,key)};
 }
 function prevKeysTY(e,key,ty){ // earlier pay periods of the same kind in this tax year
@@ -1355,6 +1355,7 @@ function slipHTML(r){
   ${r.earn.some(e=>!INC[e.code].cash)?`<table style="width:100%;margin-top:6px"><tr><th colspan=3>TAXABLE BENEFITS (not paid in cash)</th></tr>${r.earn.filter(e=>!INC[e.code].cash).map(e=>`<tr><td style="width:9%">${e.code}</td><td>${esc(e.desc)}</td><td style="width:16%;text-align:right">${money(e.amt)}</td></tr>`).join('')}</table>`:''}
   <table style="width:100%;margin-top:10px"><tr><th colspan=3>DEDUCTIONS</th></tr>${deds.map(d=>`<tr><td style="width:9%">${d[0]}</td><td>${esc(d[1])}</td><td style="width:16%;text-align:right">${money(d[2])}</td></tr>`).join('')||'<tr><td colspan=3>None</td></tr>'}<tr><th colspan=2>Total deductions</th><td style="text-align:right"><b>${money(totDed)}</b></td></tr></table>
   <table style="width:100%;margin-top:10px"><tr><td class="net">NET PAY</td><td class="net" style="text-align:right">${money(r.net)}</td></tr></table>
+  ${r.medCredit?`<table style="width:100%;margin-top:10px"><tr><th style="width:30%">Medical tax credit (4116)</th><td style="white-space:normal">${money(r.medCredit)} taken off PAYE – ${+x.medMembers||0} member(s)${x.medPrivate?` · medical aid paid privately${+x.medAmt?' ('+money(+x.medAmt)+' per month)':''}`:''}</td></tr></table>`:''}
   ${r.er.length||ytd?`<table style="width:100%;margin-top:10px">${r.er.length?`<tr><th style="width:30%">Employer contributions</th><td>${r.er.map(x=>x.code+' '+esc(x.desc)+' '+money(x.amt)).join(' · ')}</td></tr>`:''}${ytd?`<tr><th>Tax year to date</th><td>Gross ${money(ytd.taxGross+(+op.gross||0))} · PAYE ${money(ytd.paye+(+op.paye||0))} · UIF ${money(ytd.uifEe+(+op.uif||0)/2)}</td></tr>`:''}</table>`:''}
   ${r.ov&&r.ov.note?`<div style="margin-top:10px;border:1px solid #999;padding:6px 8px"><b>Note:</b> ${esc(r.ov.note)}</div>`:''}
   </div>`;
@@ -1652,6 +1653,8 @@ function sarsEmpFields(e){const x=etax(e),ty=taxYearOf(todayISO()),o=(x.ytd||{})
   <div class="grid3" style="margin-top:12px">${f('id','SA ID number','13 digits')}${f('passport','Passport no (if no SA ID)')}${f('country','Passport country (3 letters)','e.g. ZWE')}
   ${f('taxNo','Income tax number','10 digits')}${f('surname','Surname (for SARS)',splitName(e).surname)}${f('first','First names',splitName(e).first)}
   <label class="f">Date of birth<input type="date" data-tx="dob" value="${x.dob||dobOf(e)||''}"></label>${f('cell','Cell number')}<label class="f">Medical aid members (incl. self)<input type="number" min="0" data-tx="medMembers" value="${x.medMembers||''}"></label>
+  <label class="row" style="grid-column:1/-1;gap:8px"><input type="checkbox" data-tx="medPrivate" ${x.medPrivate?'checked':''}> Pays his / her own medical aid privately – take the medical tax credit into account in PAYE every month</label>
+  ${!isOwner()&&SECRET_EMP(e)?'':`<label class="f">Medical aid contribution per month (for the payslip, optional)<input type="number" step="0.01" data-tx="medAmt" value="${x.medAmt||''}"></label>`}
   ${f('streetNo','Street no')}${f('street','Street / farm')}${f('suburb','Suburb')}${f('city','Town / city')}${f('code','Postal code')}</div>
   ${!isOwner()&&SECRET_EMP(e)?'':`<div style="margin-top:12px"><b style="font-size:13px">Recurring items on every payslip</b> <span class="muted" style="font-size:12px">(travel allowance, pension, medical aid…)</span><div id="recs">${rec.map(recRow).join('')}</div><button class="btn sm" style="margin-top:6px" data-act="addrec">+ Add recurring item</button></div>
   <div class="muted" style="font-size:12px;margin-top:12px"><b>Opening figures ${ty-1}/${String(ty).slice(2)}</b> – from a previous payroll before ${fmtD(SS().start)} (go onto the annual IRP5).</div>
@@ -1660,7 +1663,7 @@ function readSarsEmpFields(m,e){const x={...etax(e)};
   m.querySelectorAll('[data-tx]').forEach(i=>{const k=i.dataset.tx;x[k]=i.type==='checkbox'?i.checked:i.value.trim()});
   delete x.noTax;delete x.uifExempt;
   if(x.dob&&x.dob===dobOf({tax:{id:x.id}}))delete x.dob;
-  x.medMembers=+x.medMembers||0;
+  x.medMembers=+x.medMembers||0;x.medAmt=+x.medAmt||0;
   const old=(etax(e).rec||[]),from0=todayISO().slice(0,8)+'01';
   x.rec=[...m.querySelectorAll('.recrow')].map((r,i)=>({code:r.querySelector('[data-rec=code]').value,amt:+r.querySelector('[data-rec=amt]').value||0,from:r.dataset.from||from0})).filter(i=>i.amt);
   m.querySelectorAll('[data-ytd]').forEach(i=>{x.ytd=x.ytd||{};const ty=i.dataset.ty;x.ytd[ty]=x.ytd[ty]||{};x.ytd[ty][i.dataset.ytd]=+i.value||0});

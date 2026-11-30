@@ -198,6 +198,7 @@ hr{border:0;border-top:1px solid var(--line);margin:16px 0}
 const KEY='dagregister.v1';
 const TABS=[['today','Today'],['register','Week register'],['jobs','Jobs'],['people','People'],['leave','Leave'],['pay','Payroll'],['reports','Reports'],['sars','SARS'],['settings','Settings']];
 const LOCKED_TABS=['people','leave','reports','pay','sars','settings'];
+const OWNER_TABS=['reports','sars'];
 const CODES={
   absent:{l:'Absent',c:'var(--bad)',off:1},
   absent_r:{l:'Absent (reason)',c:'#ff8f6b',off:1},
@@ -260,15 +261,23 @@ function canon(v){
   if(v&&typeof v==='object')return '{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}';
   return JSON.stringify(v===undefined?null:v);
 }
+const SECRET_EMP=e=>!!e&&(e.payType==='monthly'||(e.payHist||[]).some(h=>h.type==='monthly'));
+function splitEmp(x){const pub={...x},tax={...(x.tax||{})};delete pub.salary;delete pub.rate;pub.payHist=(x.payHist||[]).map(h=>({from:h.from,type:h.type}));
+  const sec={salary:x.salary,payHist:x.payHist,rate:x.rate,rec:tax.rec,ytd:tax.ytd};delete tax.rec;delete tax.ytd;pub.tax=tax;return{pub,sec}}
+function mergeSec(e,sec){if(!sec)return;e.salary=sec.salary;if(sec.payHist)e.payHist=sec.payHist;e.rate=sec.rate;e.tax={...(e.tax||{}),rec:sec.rec,ytd:sec.ytd}}
 function toRecs(s){
-  const m=new Map(),put=(k,id,d)=>m.set(k+SEP+id,canon(d));
-  s.emps.forEach(x=>put('emp',x.id,x));s.jobs.forEach(x=>put('job',x.id,x));s.entries.forEach(x=>put('entry',x.id,x));
+  const m=new Map(),put=(k,id,d)=>m.set(k+SEP+id,canon(d)),own=typeof isOwner==='function'&&isOwner(),sec=new Map();
+  s.emps.forEach(x=>{if(SECRET_EMP(x)){const p=splitEmp(x);sec.set(x.id,x);put('emp',x.id,p.pub);if(own)put('sec',x.id,p.sec)}else put('emp',x.id,x)});
+  s.jobs.forEach(x=>put('job',x.id,x));
+  s.entries.forEach(x=>{const e=sec.get(x.e);if(e&&x.r!=null&&payTypeAt(e,x.d)==='monthly'){const y={...x};delete y.r;put('entry',x.id,y)}else put('entry',x.id,x)});
   for(const k in s.notes)put('note',k,s.notes[k]);s.adv.forEach(x=>put('adv',x.id,x));(s.leave||[]).forEach(x=>put('leave',x.id,x));(s.docs||[]).forEach(x=>put('doc',x.id,x));
-  for(const k in s.deds)put('ded',k,s.deds[k]);(s.items||[]).forEach(x=>put('item',x.id,x));(s.loans||[]).forEach(x=>put('loan',x.id,x));for(const k in (s.ot||{}))put('ot',k,s.ot[k]);for(const k in (s.repay||{}))put('repay',k,s.repay[k]);for(const k in s.clocks)put('clock',k,s.clocks[k]);
+  for(const k in s.deds)put('ded',k,s.deds[k]);(s.items||[]).forEach(x=>{if(sec.has(x.e)){if(own)put('sitem',x.id,x)}else put('item',x.id,x)});(s.loans||[]).forEach(x=>put('loan',x.id,x));for(const k in (s.ot||{}))put('ot',k,s.ot[k]);for(const k in (s.repay||{}))put('repay',k,s.repay[k]);for(const k in s.clocks)put('clock',k,s.clocks[k]);
   put('settings','main',s.settings);return m;
 }
 function applyRec(s,kind,id,data){ // data null => delete
-  if(!s.leave)s.leave=[];if(!s.docs)s.docs=[];if(!s.items)s.items=[];if(!s.loans)s.loans=[];if(!s.ot)s.ot={};if(!s.repay)s.repay={};const arr={emp:'emps',job:'jobs',entry:'entries',adv:'adv',leave:'leave',doc:'docs',item:'items',loan:'loans'}[kind],map={note:'notes',ded:'deds',clock:'clocks',ot:'ot',repay:'repay'}[kind];
+  if(!s.leave)s.leave=[];if(!s.docs)s.docs=[];if(!s.items)s.items=[];if(!s.loans)s.loans=[];if(!s.ot)s.ot={};if(!s.repay)s.repay={};if(kind==='sec'){if(!s.secs)s.secs={};if(data===null)delete s.secs[id];else{s.secs[id]=data;const e=s.emps.find(x=>x.id===id);if(e)mergeSec(e,data)}return}
+  if(kind==='emp'&&data){data={...data};if(s.secs&&s.secs[id])mergeSec(data,s.secs[id])}
+  const arr={emp:'emps',job:'jobs',entry:'entries',adv:'adv',leave:'leave',doc:'docs',item:'items',sitem:'items',loan:'loans'}[kind],map={note:'notes',ded:'deds',clock:'clocks',ot:'ot',repay:'repay'}[kind];
   if(arr){const i=s[arr].findIndex(x=>x.id===id);if(data===null){if(i>=0)s[arr].splice(i,1)}else if(i>=0)s[arr][i]=data;else s[arr].push(data)}
   else if(map){if(data===null)delete s[map][id];else s[map][id]=data}
   else if(kind==='settings'&&data){s.settings={...defaults().settings,...data};for(const k in PH_CACHE)delete PH_CACHE[k]}
@@ -402,7 +411,7 @@ async function afterLogin(){
   try{const n=await loadData();await loadProfiles();if(!afterLogin.sub){subscribe();afterLogin.sub=1}
     shell(true);$('#who').textContent=ME.name||ME.email;
     if(!n)return importView();
-    render();
+    render();if(isOwner())save(); // owners: moves salaried pay details into owner-only records
   }catch(e){$('#app').innerHTML=`<div class="empty">Could not load data: ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Retry</button></div>`}
 }
 sb.auth.onAuthStateChange((ev)=>{
@@ -510,7 +519,7 @@ function clockOut(e,endT){
 /* ---------- render shell ---------- */
 function renderNav(){
   const b=([k,l])=>`<button class="${UI.tab===k?'on':''} ${UI.locked&&LOCKED_TABS.includes(k)?'locked':''}" data-act="tab" data-v="${k}">${l}</button>`;
-  $('#nav').innerHTML=`<span class="navgrp">Workshop</span>`+TABS.filter(t=>!LOCKED_TABS.includes(t[0])).map(b).join('')+`<span class="navsep"></span><span class="navgrp">Admin</span>`+TABS.filter(t=>LOCKED_TABS.includes(t[0])).map(b).join('').replace('>Settings<','>Settings'+(isOwner()&&PROFILES.some(p=>p.role==='pending')?' <span class="pill p-warn">!</span>':'')+'<');
+  $('#nav').innerHTML=`<span class="navgrp">Workshop</span>`+TABS.filter(t=>!LOCKED_TABS.includes(t[0])).map(b).join('')+`<span class="navsep"></span><span class="navgrp">Admin</span>`+TABS.filter(t=>LOCKED_TABS.includes(t[0])&&(!OWNER_TABS.includes(t[0])||isOwner())).map(b).join('').replace('>Settings<','>Settings'+(isOwner()&&PROFILES.some(p=>p.role==='pending')?' <span class="pill p-warn">!</span>':'')+'<');
   $('#qPerson').style.display=UI.locked?'none':'';
   $('#coName').textContent=S.settings.company;
   $('#lockBtn').textContent=UI.locked?'🔒':'🔓';
@@ -518,6 +527,7 @@ function renderNav(){
 function render(){
   renderNav();
   const app=$('#app');
+  if(OWNER_TABS.includes(UI.tab)&&!isOwner()){UI.tab='today';}
   if(UI.locked&&LOCKED_TABS.includes(UI.tab)){app.innerHTML=`<div class="lockscreen panel"><div style="font-size:42px">🔒</div><h1>Manager area locked</h1><p class="muted">Unlock with the padlock button at the top right.</p></div>`;return}
   ({today:vToday,register:vRegister,jobs:vJobs,people:vPeople,leave:vLeave,reports:vReports,pay:vPay,sars:vSars,settings:vSettings})[UI.tab](app);
 }
@@ -633,7 +643,7 @@ function vRegister(app){
     let eh=0,ew=0;
     const tds=days.map((d,i)=>{
       const ents=cellEntries(e.id,d),h=ents.reduce((a,x)=>a+ +x.h,0),note=S.notes[e.id+'|'+d];
-      eh+=h;ew+=ents.reduce((a,x)=>a+x.h*(x.r??e.rate),0);dayT[i]+=h;
+      eh+=h;if(!isMonthly(e))ew+=ents.reduce((a,x)=>a+x.h*(x.r??e.rate??0),0);dayT[i]+=h;
       const by={};ents.forEach(x=>by[x.j]=(by[x.j]||0)+ +x.h);
       const bars=h?`<div class="bars">${Object.entries(by).map(([j,v])=>`<i style="width:${v/h*100}%;background:${job(j).color}" title="${esc(job(j).code)} ${h2(v)}h"></i>`).join('')}</div>`:'';
       const lv=leaveOn(e.id,d),off=(note&&CODES[note.c]?.off)||(lv&&!h);
@@ -644,7 +654,7 @@ function vRegister(app){
       return `<td class="c ${d===t?'today':''} ${dow(d)===0||dow(d)===6?'we':''} ${lv&&!h?'c-leave':off&&!h?'c-absent':''}"><div class="cell ${h?'has':''}"><input inputmode="decimal" value="${h?h2(h):''}" placeholder="${off?'–':'·'}" data-cell="${e.id}|${d}" ${Object.keys(by).length>1?'title="Split over several jobs – click ⋯ to edit"':''}>${bars}${lvTag}${(()=>{const o=h?otDay(e,d):null;return o&&o.ot?`<span class="tag" style="color:var(--warn);background:var(--panel2)" title="Overtime ×${o.mult}${o.manual?' (set by hand)':''}">OT ${h2(o.ot)}</span>`:''})()}${tag}${advTag}</div><button class="more" data-act="cell" data-e="${e.id}" data-d="${d}" title="Details / jobs / notes">⋯</button></td>`;
     }).join('');
     tot+=eh;totW+=ew;
-    return `<tr><td><div class="namecell">${avatar(e)}<div><b>${regSort()==='no'&&e.no!=null?'<span class="muted mono" style="font-weight:400">#'+e.no+'</span> ':''}${esc(nm(e))}</b>${!e.active?' <span class="pill p-out">inactive</span>':''}</div></div></td>${tds}<td class="num"><b>${h2(eh)}</b>${(()=>{const o=otOn(e)?otWeek(e,ws).reduce((a,x)=>a+x.ot,0):0;return o?`<div style="font-size:11px;color:var(--warn)">OT ${h2(o)}</div>`:''})()}</td>${money_on()?`<td class="num">${isMonthly(e)?money(+e.salary||0)+'<small class="muted"> /month</small>':money(e.rate)+'<small class="muted"> /h</small>'}</td><td class="num"><b>${money(ew)}</b></td>`:''}</tr>`;
+    return `<tr><td><div class="namecell">${avatar(e)}<div><b>${regSort()==='no'&&e.no!=null?'<span class="muted mono" style="font-weight:400">#'+e.no+'</span> ':''}${esc(nm(e))}</b>${!e.active?' <span class="pill p-out">inactive</span>':''}</div></div></td>${tds}<td class="num"><b>${h2(eh)}</b>${(()=>{const o=otOn(e)?otWeek(e,ws).reduce((a,x)=>a+x.ot,0):0;return o?`<div style="font-size:11px;color:var(--warn)">OT ${h2(o)}</div>`:''})()}</td>${money_on()?`<td class="num">${isMonthly(e)?'<span class="muted">salaried</span>':money(e.rate)+'<small class="muted"> /h</small>'}</td><td class="num">${isMonthly(e)?'<span class="muted">—</span>':`<b>${money(ew)}</b>`}</td>`:''}</tr>`;
   }).join('');
   app.innerHTML=`
   <div class="row"><div><h1>Week ${weekNo(ws)} · ${ws.slice(0,4)}</h1><div class="muted">${fmtDL(ws)} → ${fmtDL(we)} (pay week runs Friday to Thursday)</div></div><span class="sp"></span>
@@ -729,8 +739,8 @@ function jobModal(id){
   let stats='';
   if(id){
     const ents=S.entries.filter(x=>x.j===id);
-    const byP={};ents.forEach(x=>{byP[x.e]=byP[x.e]||{h:0,c:0};byP[x.e].h+= +x.h;byP[x.e].c+=x.h*(x.r??emp(x.e).rate)});
-    const tot=ents.reduce((a,x)=>a+ +x.h,0),cost=ents.reduce((a,x)=>a+x.h*(x.r??emp(x.e).rate),0);
+    const byP={};ents.forEach(x=>{byP[x.e]=byP[x.e]||{h:0,c:0};byP[x.e].h+= +x.h;byP[x.e].c+=x.h*(x.r??emp(x.e).rate??0)});
+    const tot=ents.reduce((a,x)=>a+ +x.h,0),cost=ents.reduce((a,x)=>a+x.h*(x.r??emp(x.e).rate??0),0);
     const byW={};ents.forEach(x=>{const w=weekStart(x.d);byW[w]=(byW[w]||0)+ +x.h});
     const wks=Object.keys(byW).sort().slice(-16),mx=Math.max(1,...wks.map(w=>byW[w]));
     const dates=ents.map(x=>x.d).sort();
@@ -755,7 +765,7 @@ function vPeople(app){
   <div class="seg">${[['active','Active'],['inactive','Past'],['all','All']].map(([k,l])=>`<button class="${UI.peopleFilter===k?'on':''}" data-act="pf" data-v="${k}">${l}</button>`).join('')}</div>
   <button class="btn pri" data-act="newemp">+ Add person</button></div>
   <div class="tablewrap sec"><table><thead><tr><th>#</th><th>Person</th><th>Role</th><th>Type</th><th class="num">Rate / salary</th><th>Started</th><th class="num">Hrs (12 wk)</th><th class="num">Attendance</th><th>Status</th></tr></thead><tbody>
-  ${list.map(e=>{const a=attStats(e.id,since,todayISO());return `<tr style="cursor:pointer" data-act="emp" data-v="${e.id}"><td class="mono muted">${e.no??''}</td><td><div class="namecell">${avatar(e)}<div><b>${esc(nm(e))}</b><div class="muted" style="font-size:12px">${esc(e.name)}</div></div></div></td><td>${esc(e.role||'')}</td><td>${esc(e.type||'')}</td><td class="num">${isMonthly(e)?money(+e.salary||0)+'<small class="muted"> /month</small>':money(e.rate)+'<small class="muted"> /h</small>'}</td><td>${e.start?fmtD(e.start)+' '+e.start.slice(0,4):'—'}</td><td class="num">${h2(a.h)}</td><td class="num">${a.sched?Math.round(a.present/a.sched*100)+'%':'—'}</td><td>${e.active?'<span class="pill p-in">active</span>':`<span class="pill p-out">left ${e.end?fmtD(e.end)+' '+e.end.slice(0,4):''}</span>`}</td></tr>`}).join('')}
+  ${list.map(e=>{const a=attStats(e.id,since,todayISO());return `<tr style="cursor:pointer" data-act="emp" data-v="${e.id}"><td class="mono muted">${e.no??''}</td><td><div class="namecell">${avatar(e)}<div><b>${esc(nm(e))}</b><div class="muted" style="font-size:12px">${esc(e.name)}</div></div></div></td><td>${esc(e.role||'')}</td><td>${esc(e.type||'')}</td><td class="num">${isMonthly(e)?(isOwner()?money(+e.salary||0)+'<small class="muted"> /month</small>':'<span class="muted">monthly salary</span>'):money(e.rate)+'<small class="muted"> /h</small>'}</td><td>${e.start?fmtD(e.start)+' '+e.start.slice(0,4):'—'}</td><td class="num">${h2(a.h)}</td><td class="num">${a.sched?Math.round(a.present/a.sched*100)+'%':'—'}</td><td>${e.active?'<span class="pill p-in">active</span>':`<span class="pill p-out">left ${e.end?fmtD(e.end)+' '+e.end.slice(0,4):''}</span>`}</td></tr>`}).join('')}
   </tbody></table></div>`;
 }
 function attStats(e,a,b){
@@ -765,7 +775,7 @@ function attStats(e,a,b){
     const hh=cellHours(e,d),n=S.notes[e+'|'+d];
     const isWork=(+S.settings.std[dow(d)]||0)>0&&!(n&&n.c==='holiday')&&!holidayName(d)&&!leaveOn(e,d);
     if(isWork)sched++;
-    if(hh>0){present++;h+=hh;wage+=cellEntries(e,d).reduce((x,y)=>x+y.h*(y.r??E.rate),0)}
+    if(hh>0){present++;h+=hh;wage+=cellEntries(e,d).reduce((x,y)=>x+y.h*(y.r??E.rate??0),0)}
     if(n&&CODES[n.c]?.off&&n.c!=='holiday'&&n.c!=='rain'&&!leaveOn(e,d))absent++;
     if(n&&(n.c==='late'||n.c==='early'))late++;
   }
@@ -793,7 +803,7 @@ function empModal(id){
   }
   modal(`<div class="mhead">${avatar(e)}<h2>${id?esc(e.name):'New person'}</h2><button class="x" data-act="close">×</button></div>${extra}
   <div class="grid3"><label class="f">Emp. no<input type="number" id="pno" value="${e.no??''}"></label><label class="f">Full name<input type="text" id="pn" value="${esc(e.name)}"></label><label class="f">Called (nickname)<input type="text" id="pk" value="${esc(e.nick)}"></label></div>
-  <div class="grid3" style="margin-top:12px"><label class="f">Role<input type="text" id="pr" value="${esc(e.role)}" list="roles"></label><label class="f">Type<select id="pt">${['Casual','Permanent','Contract','Subcontractor'].map(t=>`<option ${e.type===t?'selected':''}>${t}</option>`).join('')}</select></label><label class="f">Hourly rate (${esc(S.settings.cur)})<input type="number" step="0.05" id="prt" value="${e.rate}"></label></div>
+  <div class="grid3" style="margin-top:12px"><label class="f">Role<input type="text" id="pr" value="${esc(e.role)}" list="roles"></label><label class="f">Type<select id="pt">${['Casual','Permanent','Contract','Subcontractor'].map(t=>`<option ${e.type===t?'selected':''}>${t}</option>`).join('')}</select></label><label class="f">Hourly rate (${esc(S.settings.cur)})<input type="number" step="0.05" id="prt" value="${SECRET_EMP(e)&&!isOwner()?'':e.rate}" ${isMonthly(e)?'disabled title="Salaried – set by the monthly salary"':''}></label></div>
   ${payTypeFields(e)}
   <datalist id="roles">${[...new Set(S.emps.map(x=>x.role).filter(Boolean))].map(r=>`<option value="${esc(r)}">`).join('')}</datalist>
   <div class="grid3" style="margin-top:12px"><label class="f">Start working date<input type="date" id="ps" value="${e.start||''}"></label><label class="f">End date<input type="date" id="pe" value="${e.end||''}"></label><label class="f">Colour<input type="color" id="pc" value="${e.color}" style="height:38px;padding:2px;background:var(--panel2);border:1px solid var(--line);border-radius:8px"></label></div>
@@ -821,7 +831,7 @@ function rangeOf(){
 function vReports(app){
   const[a,b]=rangeOf();
   const ents=S.entries.filter(x=>x.d>=a&&x.d<=b);
-  const tot=ents.reduce((s,x)=>s+ +x.h,0),cost=ents.reduce((s,x)=>s+x.h*(x.r??emp(x.e).rate),0);
+  const tot=ents.reduce((s,x)=>s+ +x.h,0),cost=ents.reduce((s,x)=>s+x.h*(x.r??emp(x.e).rate??0),0);
   const byJ={},byD={},byE={};
   ents.forEach(x=>{byJ[x.j]=(byJ[x.j]||0)+ +x.h;byD[x.d]=(byD[x.d]||0)+ +x.h});
   const people=empsForRange(a,b);
@@ -855,9 +865,9 @@ function prDoc(title,sub,body){return PR_CSS+`<div class="pr"><h2>${esc(S.settin
 function reportData(){
   const[a,b]=rangeOf();
   const ents=S.entries.filter(x=>x.d>=a&&x.d<=b);
-  const tot=ents.reduce((s,x)=>s+ +x.h,0),cost=ents.reduce((s,x)=>s+x.h*(x.r??emp(x.e).rate),0);
+  const tot=ents.reduce((s,x)=>s+ +x.h,0),cost=ents.reduce((s,x)=>s+x.h*(x.r??emp(x.e).rate??0),0);
   const byJ={},byJC={},byD={};
-  ents.forEach(x=>{byJ[x.j]=(byJ[x.j]||0)+ +x.h;byJC[x.j]=(byJC[x.j]||0)+x.h*(x.r??emp(x.e).rate);byD[x.d]=(byD[x.d]||0)+ +x.h});
+  ents.forEach(x=>{byJ[x.j]=(byJ[x.j]||0)+ +x.h;byJC[x.j]=(byJC[x.j]||0)+x.h*(x.r??emp(x.e).rate??0);byD[x.d]=(byD[x.d]||0)+ +x.h});
   let sched=0,pres=0,abs=0,late=0;
   const rows=sortEmps(empsForRange(a,b)).map(e=>{const s=attStats(e.id,a,b<todayISO()?b:todayISO());sched+=s.sched;pres+=s.present;abs+=s.absent;late+=s.late;return{e,s}}).filter(r=>r.s.h||r.s.sched);
   const ja=Object.entries(byJ).sort((x,y)=>y[1]-x[1]);
@@ -1116,7 +1126,7 @@ const OT_CACHE=new Map();
 function otWeek(e,ws){const k=e.id+'|'+ws;if(!OT_CACHE.has(k))OT_CACHE.set(k,weekOT(e,weekDays(ws)));return OT_CACHE.get(k)}
 function otDay(e,d){return otWeek(e,weekStart(d)).find(x=>x.d===d)||{ord:0,ot:0,mult:1,h:0}}
 const otLabel=()=>SS().otBasis==='weekly'?`Overtime paid (only hours above ${SS().otWeekly} per Fri–Thu week, weekends included, ×${SS().otRate})`:`${otLabel()}`;
-const dayRate=(e,d)=>{const en=cellEntries(e.id,d),h=en.reduce((a,x)=>a+ +x.h,0);return h?en.reduce((a,x)=>a+x.h*(x.r??e.rate),0)/h:e.rate};
+const dayRate=(e,d)=>{const en=cellEntries(e.id,d),h=en.reduce((a,x)=>a+ +x.h,0);return h?en.reduce((a,x)=>a+x.h*(x.r??e.rate??0),0)/h:e.rate};
 /* pay periods */
 function payHist(e){if(e.payHist&&e.payHist.length)return e.payHist;if(isMonthly(e)&&e.payFrom)return[{from:'0000-01-01',type:'hourly',rate:e.rate},{from:e.payFrom,type:'monthly',salary:+e.salary||0}];return[{from:'0000-01-01',type:e.payType||'hourly',salary:+e.salary||0,rate:e.rate}]}
 function payAt(e,d){const h=payHist(e);let r=h[0];for(const x of h)if(x.from<=d)r=x;return r}
@@ -1230,7 +1240,7 @@ const PR_CACHE=new Map();
 function rowCached(e,key){const k=e.id+'|'+key;if(!PR_CACHE.has(k))PR_CACHE.set(k,buildRow(e,key));return PR_CACHE.get(k)}
 const _prClear=PR_CACHE.clear.bind(PR_CACHE);PR_CACHE.clear=()=>{_prClear();LOAN_CACHE.clear();OT_CACHE.clear()};
 function weekRows(ws){const we=addDays(ws,6);return empsForRange(ws,we).filter(e=>weekDays(ws).some(d=>payTypeAt(e,d)!=='monthly')).map(e=>rowCached(e,'W'+ws)).filter(r=>r.hours>0||r.gross>0||r.repay>0||r.loan.given>0)}
-function monthRows(ym){const[a,b]=payMonthRange(ym);return S.emps.filter(e=>(payTypeAt(e,a)==='monthly'||payTypeAt(e,b)==='monthly')&&(!e.start||e.start<=b)&&(!e.end||e.end>=a)&&(e.active||S.entries.some(x=>x.e===e.id&&x.d>=a&&x.d<=b)||(e.end&&e.end>=a))).map(e=>rowCached(e,'M'+ym)).filter(r=>r.gross>0||r.repay>0)}
+function monthRows(ym){if(!isOwner())return[];const[a,b]=payMonthRange(ym);return S.emps.filter(e=>(payTypeAt(e,a)==='monthly'||payTypeAt(e,b)==='monthly')&&(!e.start||e.start<=b)&&(!e.end||e.end>=a)&&(e.active||S.entries.some(x=>x.e===e.id&&x.d>=a&&x.d<=b)||(e.end&&e.end>=a))).map(e=>rowCached(e,'M'+ym)).filter(r=>r.gross>0||r.repay>0)}
 function payRows(ws){return weekRows(ws)} // compatibility
 function payWeeksIn(a,b){const out=[];let ws=weekStart(a);if(addDays(ws,6)<a)ws=addDays(ws,7);for(;addDays(ws,6)<=b;ws=addDays(ws,7))out.push(ws);return out}
 function rowsByPayDate(a,b){
@@ -1250,12 +1260,12 @@ function payTotals(a,b){
 }
 /* ---------- Payroll view ---------- */
 function vPay(app){
-  UI.payMode=UI.payMode||'W';UI.payMonth=UI.payMonth||payMonthOf(todayISO());
+  UI.payMode=UI.payMode||'W';if(!isOwner())UI.payMode='W';UI.payMonth=UI.payMonth||payMonthOf(todayISO());
   const W=UI.payMode==='W',ws=UI.payWeek,ym=UI.payMonth,rows=W?weekRows(ws):monthRows(ym);
   const T=k=>rows.reduce((a,r)=>a+(+r[k]||0),0),key=W?'W'+ws:'M'+ym;
   const nMonthly=S.emps.filter(e=>e.active&&isMonthly(e)).length;
   app.innerHTML=`<div class="row"><div><h1>Payroll · ${W?`Week ${weekNo(ws)}`:MON[+ym.slice(5,7)-1]+' '+ym.slice(0,4)}</h1><div class="muted">${W?`${fmtDL(ws)} → ${fmtDL(addDays(ws,6))} · hourly paid`:`${fmtD(payMonthRange(ym)[0])} → ${fmtD(payMonthRange(ym)[1])} ${ym.slice(0,4)} (Fri–Thu weeks) · pay date ${fmtDL(monthPayDate(ym))} · monthly salaried`}</div></div><span class="sp"></span>
-  <div class="seg"><button class="${W?'on':''}" data-act="paymode" data-v="W">Weekly · hourly</button><button class="${W?'':'on'}" data-act="paymode" data-v="M">Monthly · salaried${nMonthly?' ('+nMonthly+')':''}</button></div>
+  <div class="seg"><button class="${W?'on':''}" data-act="paymode" data-v="W">Weekly · hourly</button>${isOwner()?'':'<!--'}<button class="${W?'':'on'}" data-act="paymode" data-v="M">Monthly · salaried${nMonthly?' ('+nMonthly+')':''}</button>${isOwner()?'':'-->'}</div>
   <button class="btn icon" data-act="pw" data-v="-1">←</button><button class="btn" data-act="pw" data-v="0">${W?'This week':'This month'}</button><button class="btn icon" data-act="pw" data-v="1">→</button>
   <button class="btn" data-act="loans">💰 Loans &amp; advances</button><button class="btn pri" data-act="printall">🖨 Print all payslips</button></div>
   <div class="kpis"><div class="kpi"><span>People</span><b>${rows.length}</b></div><div class="kpi"><span>Gross</span><b style="font-size:20px">${money(T('gross'))}</b></div><div class="kpi"><span>PAYE</span><b style="font-size:20px">${money(T('paye'))}</b></div><div class="kpi"><span>UIF (employee)</span><b style="font-size:20px">${money(T('uifEe'))}</b></div><div class="kpi"><span>Loans / advances</span><b style="font-size:20px;color:var(--acc)">${money(T('repay'))}</b></div><div class="kpi"><span>Net to pay</span><b style="font-size:20px;color:var(--ok)">${money(T('net'))}</b></div></div>
@@ -1510,6 +1520,7 @@ function print501(){const ty=UI.sarsTY,p=UI.sarsPeriod||'annual',D=emp501Data(ty
 /* employee form: pay type + SARS section */
 function payTypeFields(e){
   const isNew=!e.id||!S.emps.some(x=>x.id===e.id),h=payHist(e);
+  if(!isNew&&!isOwner()&&SECRET_EMP(e))return `<div class="panel" style="margin-top:12px;padding:12px"><b>${isMonthly(e)?'Monthly salary':'Hourly paid'}</b> <span class="muted" style="font-size:12px">· pay details are visible to owners only. You can still capture hours, overtime, leave and advances.</span></div><input type="checkbox" id="pot" ${otOn(e)?'checked':''} hidden>`;
   const hist=h.filter(x=>x.from>'0000').map(x=>`${fmtD(x.from)} ${x.from.slice(0,4)}: ${x.type==='monthly'?'monthly salary '+money(+x.salary||0):'hourly '+money(+x.rate||0)+'/h'}`).join(' · ');
   return isNew?`<div class="grid3" style="margin-top:12px"><label class="f">Pay type<select id="ppt"><option value="hourly">Hourly paid (weekly, paid Thursday)</option><option value="monthly">Monthly salary (paid on the 25th)</option></select></label>
    <label class="f">Monthly salary (${esc(S.settings.cur)})<input type="number" step="0.01" id="psal" placeholder="only for monthly salary"></label><span></span></div>
@@ -1552,9 +1563,9 @@ function sarsEmpFields(e){const x=etax(e),ty=taxYearOf(todayISO()),o=(x.ytd||{})
   ${f('taxNo','Income tax number','10 digits')}${f('surname','Surname (for SARS)',splitName(e).surname)}${f('first','First names',splitName(e).first)}
   <label class="f">Date of birth<input type="date" data-tx="dob" value="${x.dob||dobOf(e)||''}"></label>${f('cell','Cell number')}<label class="f">Medical aid members (incl. self)<input type="number" min="0" data-tx="medMembers" value="${x.medMembers||''}"></label>
   ${f('streetNo','Street no')}${f('street','Street / farm')}${f('suburb','Suburb')}${f('city','Town / city')}${f('code','Postal code')}</div>
-  <div style="margin-top:12px"><b style="font-size:13px">Recurring items on every payslip</b> <span class="muted" style="font-size:12px">(travel allowance, pension, medical aid…)</span><div id="recs">${rec.map(recRow).join('')}</div><button class="btn sm" style="margin-top:6px" data-act="addrec">+ Add recurring item</button></div>
+  ${!isOwner()&&SECRET_EMP(e)?'':`<div style="margin-top:12px"><b style="font-size:13px">Recurring items on every payslip</b> <span class="muted" style="font-size:12px">(travel allowance, pension, medical aid…)</span><div id="recs">${rec.map(recRow).join('')}</div><button class="btn sm" style="margin-top:6px" data-act="addrec">+ Add recurring item</button></div>
   <div class="muted" style="font-size:12px;margin-top:12px"><b>Opening figures ${ty-1}/${String(ty).slice(2)}</b> – from a previous payroll before ${fmtD(SS().start)} (go onto the annual IRP5).</div>
-  <div class="grid3" style="margin-top:6px">${[['gross','Gross pay'],['paye','PAYE'],['uif','UIF (employee + employer)'],['sdl','SDL']].map(([k,l])=>`<label class="f">${l}<input type="number" step="0.01" data-ytd="${k}" data-ty="${ty}" value="${o[k]||''}"></label>`).join('')}</div></details>`}
+  <div class="grid3" style="margin-top:6px">${[['gross','Gross pay'],['paye','PAYE'],['uif','UIF (employee + employer)'],['sdl','SDL']].map(([k,l])=>`<label class="f">${l}<input type="number" step="0.01" data-ytd="${k}" data-ty="${ty}" value="${o[k]||''}"></label>`).join('')}</div>`}</details>`}
 function readSarsEmpFields(m,e){const x={...etax(e)};
   m.querySelectorAll('[data-tx]').forEach(i=>{const k=i.dataset.tx;x[k]=i.type==='checkbox'?i.checked:i.value.trim()});
   delete x.noTax;delete x.uifExempt;
@@ -1688,13 +1699,13 @@ document.addEventListener('click',async ev=>{
       save();render();toast(n+' days filled (up to today)');break}
     case 'csvweek':{const ws=UI.week,days=weekDays(ws);const emps=empsForRange(ws,days[6]);
       const rows=[['Emp no','Name',...days.map(d=>DOW[dow(d)]+' '+d),'Total hours','Rate','Wages']];
-      emps.forEach(e=>{let tw=0;const hs=days.map(d=>{const en=cellEntries(e.id,d);tw+=en.reduce((a,x)=>a+x.h*(x.r??e.rate),0);const h=en.reduce((a,x)=>a+ +x.h,0);const n=S.notes[e.id+'|'+d];return (h||'')+(n?' ('+(CODES[n.c]?.l||'')+(n.t?': '+n.t:'')+')':'')});
+      emps.forEach(e=>{let tw=0;const hs=days.map(d=>{const en=cellEntries(e.id,d);tw+=en.reduce((a,x)=>a+x.h*(x.r??e.rate??0),0);const h=en.reduce((a,x)=>a+ +x.h,0);const n=S.notes[e.id+'|'+d];return (h||'')+(n?' ('+(CODES[n.c]?.l||'')+(n.t?': '+n.t:'')+')':'')});
         rows.push([e.no,e.name,...hs,days.reduce((a,d)=>a+cellHours(e.id,d),0),e.rate,tw.toFixed(2)])});
       rows.push([]);rows.push(['Entries per job']);rows.push(['Date','Name','Job','Hours']);
       S.entries.filter(x=>x.d>=ws&&x.d<=days[6]).forEach(x=>rows.push([x.d,emp(x.e).name,job(x.j).code+' '+job(x.j).name,x.h]));
       dl(`register-week-${weekNo(ws)}-${ws.slice(0,4)}.csv`,csv(rows));break}
     case 'printweek':{const ws=UI.week,days=weekDays(ws),emps=regEmps(ws),M=money_on();let gT=0,dT=days.map(()=>0);
-      const body=`<table><tr><th>No</th><th>Name</th>${days.map(d=>`<th class="n">${DOW[dow(d)]}<br>${fmtD(d)}${holidayName(d)?'<br><small>PH</small>':''}</th>`).join('')}<th class="n">Total hrs</th>${M?'<th class="n">Rate</th><th class="n">Wages (payroll)</th>':''}</tr>${emps.map(e=>{let w=0;const hs=days.map((d,i)=>{const en=cellEntries(e.id,d),h=en.reduce((a,x)=>a+ +x.h,0);w+=en.reduce((a,x)=>a+x.h*(x.r??e.rate),0);dT[i]+=h;const n=S.notes[e.id+'|'+d],lv=leaveOn(e.id,d);return `<td class="n">${h?h2(h):''}${lv&&!h?'<small>'+esc(ltype(lv.t).name.split(' ')[0])+'</small>':''}${n?' <small>'+esc(CODES[n.c]?.l||'')+'</small>':''}</td>`}).join('');const th=days.reduce((a,d)=>a+cellHours(e.id,d),0);gT+=w;return `<tr><td>${e.no??''}</td><td>${esc(e.name)}</td>${hs}<td class="n"><b>${h2(th)}</b></td>${M?`<td class="n">${money(e.rate)}</td><td class="n"><b>${money(w)}</b></td>`:''}</tr>`}).join('')}<tr class="tot"><td colspan="2">Total</td>${dT.map(h=>`<td class="n">${h?h2(h):''}</td>`).join('')}<td class="n">${h2(dT.reduce((a,b)=>a+b,0))}</td>${M?`<td></td><td class="n">${money(gT)}</td>`:''}</tr></table>`;
+      const body=`<table><tr><th>No</th><th>Name</th>${days.map(d=>`<th class="n">${DOW[dow(d)]}<br>${fmtD(d)}${holidayName(d)?'<br><small>PH</small>':''}</th>`).join('')}<th class="n">Total hrs</th>${M?'<th class="n">Rate</th><th class="n">Wages (payroll)</th>':''}</tr>${emps.map(e=>{let w=0;const hs=days.map((d,i)=>{const en=cellEntries(e.id,d),h=en.reduce((a,x)=>a+ +x.h,0);w+=en.reduce((a,x)=>a+x.h*(x.r??e.rate??0),0);dT[i]+=h;const n=S.notes[e.id+'|'+d],lv=leaveOn(e.id,d);return `<td class="n">${h?h2(h):''}${lv&&!h?'<small>'+esc(ltype(lv.t).name.split(' ')[0])+'</small>':''}${n?' <small>'+esc(CODES[n.c]?.l||'')+'</small>':''}</td>`}).join('');const th=days.reduce((a,d)=>a+cellHours(e.id,d),0);gT+=w;return `<tr><td>${e.no??''}</td><td>${esc(e.name)}</td>${hs}<td class="n"><b>${h2(th)}</b></td>${M?`<td class="n">${money(e.rate)}</td><td class="n"><b>${money(w)}</b></td>`:''}</tr>`}).join('')}<tr class="tot"><td colspan="2">Total</td>${dT.map(h=>`<td class="n">${h?h2(h):''}</td>`).join('')}<td class="n">${h2(dT.reduce((a,b)=>a+b,0))}</td>${M?`<td></td><td class="n">${money(gT)}</td>`:''}</tr></table>`;
       doPrint(prDoc('Aanwesigheid register',`Week ${weekNo(ws)}: ${fmtDL(ws)} – ${fmtDL(days[6])}`,body));break}
     case 'regsort':try{localStorage.setItem('dagregister.regSort',v)}catch(e){}render();break;
     case 'printrep':printReport(v);break;
@@ -1720,7 +1731,7 @@ document.addEventListener('click',async ev=>{
     case 'csvall':dl('time-entries-all.csv',entriesCSV());break;
     case 'pw':if(UI.payMode==='M')UI.payMonth=v==='0'?payMonthOf(todayISO()):addMonths(UI.payMonth+'-01',+v).slice(0,7);else UI.payWeek=v==='0'?weekStart(todayISO()):addDays(UI.payWeek,7*+v);render();break;
     case 'paymode':UI.payMode=v;render();break;
-    case 'paychange':payChangeModal(v);break;
+    case 'paychange':if(SECRET_EMP(emp(v))&&!isOwner())return toast('Only owners can change salaried pay');payChangeModal(v);break;
     case 'savepaychange':{const m=t.closest('.modal'),e=emp(v),type=m.querySelector('#pcT').value,amt=+m.querySelector('#pcA').value||0,from=payChangeFrom(m);
       if(!amt)return toast('Enter the amount');
       const h=JSON.parse(JSON.stringify(payHist(e))).filter(x=>x.from<from);

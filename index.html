@@ -1016,7 +1016,7 @@ function empLeaveModal(eid){
   ${docsBlock(eid,'','All documents for '+esc(nm(e))+' (sick notes, proof, contracts)')}
   <div class="panel sec"><h2>Opening balance / adjustment</h2><div class="muted" style="font-size:12px;margin-bottom:10px">Use this to bring in balances from before you started using the app (tracking starts ${fmtD(L.trackFrom)} ${L.trackFrom.slice(0,4)}), or to correct a balance. Positive adds days, negative removes days.</div>
    <div class="row"><select id="adt">${L.types.filter(t=>t.mode!=='none').map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select><input type="number" step="0.5" id="add" placeholder="+/- days" style="width:110px"><input type="date" id="adday" value="${L.trackFrom>startOf(e)?L.trackFrom:startOf(e)}"><input type="text" id="adn" placeholder="Reason" style="flex:1"><button class="btn" data-act="addadj" data-v="${eid}">Add</button></div></div>
-  <div class="row sec"><h2 style="margin:0">History</h2><span class="sp"></span><button class="btn pri sm" data-act="newleave" data-e="${eid}">+ Record leave</button></div>
+  <div class="row sec"><h2 style="margin:0">History</h2><span class="sp"></span><button class="btn sm" data-act="leavepayout" data-v="${eid}" title="Pay out leave days on a payslip">💰 Pay out leave</button> <button class="btn pri sm" data-act="newleave" data-e="${eid}">+ Record leave</button></div>
   <table style="margin-top:8px"><tbody>${hist.map(r=>{const t=ltype(r.t);return `<tr ${r.adj?'':`style="cursor:pointer" data-act="editleave" data-v="${r.id}"`}><td><span class="dot" style="background:${t.color}"></span> ${esc(t.name)}</td><td>${r.adj?'<span class="pill p-done">adjustment</span>':''} ${fmtD(r.from)}${r.to&&r.to!==r.from?' – '+fmtD(r.to):''} ${(r.from||'').slice(0,4)}</td><td class="num">${+r.days>0&&r.adj?'+':''}${fd(+r.days)} d</td><td class="muted">${esc(r.note||'')}</td><td>${r.adj?`<button class="btn sm ghost" data-act="deladj" data-v="${r.id}" data-e="${eid}">✕</button>`:''}</td></tr>`}).join('')||'<tr><td class="muted">No leave recorded.</td></tr>'}</tbody></table>`,null,'wide');
 }
 function leaveRulesModal(){
@@ -1099,7 +1099,7 @@ const isMonthly=e=>e.payType==='monthly';
 const weekStdHours=()=>[0,1,2,3,4,5,6].reduce((a,i)=>a+(+S.settings.std[i]||0),0)||40;
 const monthlyHourly=e=>r2((+e.salary||0)*12/(52*weekStdHours()));
 // per-employee switches (default: active employees who are not subcontractors)
-function taxOn(e){const x=etax(e);if(x.taxOn!=null)return !!x.taxOn;return !!e.active&&e.type!=='Subcontractor'&&!x.noTax}
+function taxOn(e){const x=etax(e);if(x.taxOn!=null)return !!x.taxOn;return (!!e.active||(!!e.end&&e.end>=SS().start))&&e.type!=='Subcontractor'&&!x.noTax}
 function uifOn(e){const x=etax(e);if(x.uifOn!=null)return !!x.uifOn;return taxOn(e)&&!x.uifExempt}
 const taxStart=e=>etax(e).taxStart||SS().start,uifStart=e=>etax(e).uifStart||etax(e).taxStart||SS().start;
 const onPayroll=e=>taxOn(e)||uifOn(e);
@@ -1296,14 +1296,18 @@ function vPay(app){
   </tbody></table></div>
   <div class="muted sec" style="font-size:12px;line-height:1.6">Overtime: ${SS().otBasis==='weekly'?`only hours above ${SS().otWeekly} per Fri–Thu pay week (weekends included) at ×${SS().otRate}`:`hours above the standard day at ×${SS().otRate}, Sundays/public holidays ×${SS().otSunRate}`}. Salaried staff: overtime up to the last Thursday on or before the pay date is on that month's payslip; later overtime goes on the next month's payslip. Change a day's overtime in the register (⋯ on the day). “Deduct now” is filled in automatically (advances given this period plus loan instalments) – type a different amount to override. Use <b>+ Item</b> for bonuses, leave payouts, allowances, commission, pension or medical aid.</div>`;
 }
-function payItemsModal(eid){
-  const e=emp(eid),W=UI.payMode!=='M',key=W?'W'+UI.payWeek:'M'+UI.payMonth,r=rowCached(e,key);
+const dailyRate=e=>isMonthly(e)?r2((+e.salary||0)*12/260):r2((+e.rate||0)*weekStdHours()/5);
+function payItemsModal(eid,pre){
+  const e=emp(eid),W=UI.payMode!=='M',key=W?'W'+UI.payWeek:'M'+UI.payMonth,r=rowCached(e,key),lb=leaveBal(e,'annual');
   modal(`<div class="mhead">${avatar(e)}<div><h2>${esc(e.name)}</h2><div class="muted">${r.label} · items for this payslip only</div></div><button class="x" data-act="close">×</button></div>
   <table><tbody>${r.items.map(i=>`<tr><td><span class="mono">${esc(i.code==='3605L'?'3605':i.code)}</span></td><td>${esc(i.desc||itemLabel(i.code))}</td><td class="num">${money(+i.amt)}</td><td><button class="btn sm ghost" data-act="delitem" data-v="${i.id}" data-e="${eid}">✕</button></td></tr>`).join('')||'<tr><td class="muted">No extra items on this payslip.</td></tr>'}</tbody></table>
   ${(etax(e).rec||[]).length?`<div class="muted" style="font-size:12px;margin-top:8px">Recurring every payslip (edit under People → SARS / tax details): ${(etax(e).rec||[]).map(i=>esc(itemLabel(i.code))+' '+money(+i.amt)).join(', ')}</div>`:''}
   <hr><div class="grid3"><label class="f">Type<select id="itc">${ITEM_TYPES.map(([c,l])=>`<option value="${c}">${esc(l)} (${c.replace('L','')==='OTH'?'no code':c.replace('L','')})</option>`).join('')}</select></label><label class="f">Amount (${esc(S.settings.cur)})<input type="number" step="0.01" id="ita"></label><label class="f">Description (optional)<input type="text" id="itd"></label></div>
-  <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="close">Done</button><button class="btn pri" data-act="additem" data-v="${eid}">Add to payslip</button></div>`);
+  <div id="lvpay" class="panel" style="margin-top:10px;padding:12px;display:none"><div class="grid3"><label class="f">Leave days paid out<input type="number" step="0.5" min="0" id="itDays"></label><label class="f">Pay per day (${esc(S.settings.cur)})<input type="number" step="0.01" id="itRate" value="${dailyRate(e)}"></label><label class="row" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="itLv" checked> Take the days off the annual leave balance</label></div>
+   <div class="muted" style="font-size:12px;margin-top:6px">Annual leave balance now: <b>${lb.bal==null?'—':fd(lb.bal)} days</b>. Pay per day = ${isMonthly(e)?'monthly salary × 12 ÷ 260':`hourly rate × ${weekStdHours()} h ÷ 5`} – change it if needed. Amount = days × pay per day.</div></div>
+  <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="close">Done</button><button class="btn pri" data-act="additem" data-v="${eid}">Add to payslip</button></div>`,m=>{if(pre){m.querySelector('#itc').value=pre;updItemForm(m)}});
 }
+function updItemForm(m){const lv=m.querySelector('#itc').value==='3605L';m.querySelector('#lvpay').style.display=lv?'':'none';if(lv){const d=+m.querySelector('#itDays').value||0,r=+m.querySelector('#itRate').value||0;if(d)m.querySelector('#ita').value=r2(d*r)}}
 function loansModal(){
   const list=S.emps.filter(e=>loanEvents(e).length||e.active).sort((a,b)=>nm(a).localeCompare(nm(b)));
   const bal=e=>{const W=!isMonthly(e),k=W?'W'+weekStart(todayISO()):'M'+todayISO().slice(0,7);const r=rowCached(e,k);return r.loan.after};
@@ -1756,8 +1760,12 @@ document.addEventListener('click',async ev=>{
       if(type==='monthly'&&from>todayISO()){e.salary=amt}
       save();closeModal();render();toast('Pay change saved from '+fmtD(from));break}
     case 'payitems':payItemsModal(v);break;
-    case 'additem':{const m=t.closest('.modal'),amt=parseFloat(m.querySelector('#ita').value);if(!amt)return toast('Enter an amount');const key=UI.payMode==='M'?'M'+UI.payMonth:'W'+UI.payWeek;S.items.push({id:uid(),e:v,p:key,code:m.querySelector('#itc').value,amt,desc:m.querySelector('#itd').value.trim()});save();payItemsModal(v);render();break}
-    case 'delitem':S.items=S.items.filter(i=>i.id!==v);save();payItemsModal(t.dataset.e);render();break;
+    case 'additem':{const m=t.closest('.modal'),amt=parseFloat(m.querySelector('#ita').value);if(!amt)return toast('Enter an amount');const key=UI.payMode==='M'?'M'+UI.payMonth:'W'+UI.payWeek,code=m.querySelector('#itc').value,id=uid();
+      const days=code==='3605L'?(+m.querySelector('#itDays').value||0):0,it={id,e:v,p:key,code,amt,desc:m.querySelector('#itd').value.trim()||(days?`Leave paid out – ${fd(days)} days`:'')};if(days)it.days=days;S.items.push(it);
+      if(days&&m.querySelector('#itLv').checked)S.leave.push({id:uid(),e:v,t:'annual',from:keyRange(key)[1],days:-days,adj:true,note:'Leave paid out on payslip',item:id});
+      save();payItemsModal(v);render();toast('Added to payslip');break}
+    case 'delitem':S.items=S.items.filter(i=>i.id!==v);S.leave=S.leave.filter(l=>l.item!==v);save();payItemsModal(t.dataset.e);render();break;
+    case 'leavepayout':{const e=emp(v),d=e.end&&e.end<todayISO()?e.end:todayISO();closeModal();UI.tab='pay';if(isMonthly(e)&&isOwner()){UI.payMode='M';UI.payMonth=payMonthOf(d)}else{UI.payMode='W';UI.payWeek=weekStart(d)}render();payItemsModal(v,'3605L');break}
     case 'loans':loansModal();break;
     case 'addloan':{const m=t.closest('.modal'),amt=parseFloat(m.querySelector('#lnA').value);if(!amt)return toast('Enter an amount');S.loans.push({id:uid(),e:m.querySelector('#lnE').value,kind:m.querySelector('#lnK').value,date:m.querySelector('#lnD').value||todayISO(),amt,inst:+m.querySelector('#lnI').value||0,note:m.querySelector('#lnN').value.trim()});save();loansModal();render();toast('Saved');break}
     case 'delloan':ev.preventDefault();if(confirm('Delete this loan / advance?')){S.loans=S.loans.filter(l=>l.id!==v);save();loansModal();render()}break;
@@ -1786,12 +1794,14 @@ document.addEventListener('input',ev=>{
   const t=ev.target;
   if(t.dataset.filter==='jp'){const q=t.value.toLowerCase();document.querySelectorAll('#jp .jobbtn').forEach(b=>b.style.display=b.dataset.s.includes(q)?'':'none')}
   if(t.dataset.l==='h')updLnTot(t.closest('.modal'));
+  if(t.id==='itDays'||t.id==='itRate')updItemForm(t.closest('.modal'));
   if(['lve','lvt','lvf','lvto','lvd'].includes(t.id)){const m=t.closest('.modal');if(t.id==='lvd')m._auto=false;if(t.id==='lvf'||t.id==='lvto')m._auto=true;updLeaveInfo(m)}
   if(t.dataset.act==='jobq'){UI.jobQ=t.value;const p=t.selectionStart;render();const n=document.querySelector('[data-act=jobq]');n.focus();n.setSelectionRange(p,p)}
 });
 document.addEventListener('change',ev=>{
   const t=ev.target;
   if(['pcT','pcW','pcC','pcA'].includes(t.id)){updPayChange(t.closest('.modal'))}
+  if(['itc','itDays','itRate'].includes(t.id))updItemForm(t.closest('.modal'));
   if(t.dataset.repay){const k=t.dataset.repay;if(t.value==='')delete S.repay[k];else S.repay[k]=+t.value;save();render();return}
   if(t.dataset.act==='codesfrom'){UI.codesFrom=t.value;render();return}
   if(t.dataset.act==='codesto'){UI.codesTo=t.value;render();return}

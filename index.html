@@ -546,7 +546,7 @@ function statusOf(e,d){
   return{k:'out',h,note};
 }
 function vToday(app){
-  const d=todayISO(),emps=activeEmps();
+  const d=todayISO(),emps=activeEmps().filter(e=>!e.noRegister);
   const st=emps.map(e=>({e,s:statusOf(e,d)}));
   const nIn=st.filter(x=>x.s.k==='in').length,nAbs=st.filter(x=>x.s.k==='abs').length,nDone=st.filter(x=>x.s.k==='done').length;
   const stale=Object.entries(S.clocks).filter(([e,c])=>c.d!==d);
@@ -806,6 +806,7 @@ function empModal(id){
   <div class="grid3"><label class="f">Emp. no<input type="number" id="pno" value="${e.no??''}"></label><label class="f">Full name<input type="text" id="pn" value="${esc(e.name)}"></label><label class="f">Called (nickname)<input type="text" id="pk" value="${esc(e.nick)}"></label></div>
   <div class="grid3" style="margin-top:12px"><label class="f">Role<input type="text" id="pr" value="${esc(e.role)}" list="roles"></label><label class="f">Type<select id="pt">${['Casual','Permanent','Contract','Subcontractor'].map(t=>`<option ${e.type===t?'selected':''}>${t}</option>`).join('')}</select></label><label class="f">Hourly rate (${esc(S.settings.cur)})<input type="number" step="0.05" id="prt" value="${SECRET_EMP(e)&&!isOwner()?'':e.rate}" ${isMonthly(e)?'disabled title="Salaried – set by the monthly salary"':''}></label></div>
   ${payTypeFields(e)}
+  <div class="row" style="margin-top:8px;gap:14px"><label class="row"><input type="checkbox" id="pnoreg" ${e.noRegister?'checked':''}> Not on the week register / Today board (fixed hours, no overtime)</label><label class="row" style="gap:6px">Hours per month <input type="number" step="0.01" id="pfixh" value="${e.fixedHours||173.32}" style="width:100px"></label></div>
   <datalist id="roles">${[...new Set(S.emps.map(x=>x.role).filter(Boolean))].map(r=>`<option value="${esc(r)}">`).join('')}</datalist>
   <div class="grid3" style="margin-top:12px"><label class="f">Start working date<input type="date" id="ps" value="${e.start||''}"></label><label class="f">End date<input type="date" id="pe" value="${e.end||''}"></label><label class="f">Colour<input type="color" id="pc" value="${e.color}" style="height:38px;padding:2px;background:var(--panel2);border:1px solid var(--line);border-radius:8px"></label></div>
   <label class="f" style="margin-top:12px">Notes / reason for leaving<textarea id="pnote" rows="2">${esc(e.endNote||'')}</textarea></label>
@@ -837,7 +838,7 @@ function vReports(app){
   ents.forEach(x=>{byJ[x.j]=(byJ[x.j]||0)+ +x.h;byD[x.d]=(byD[x.d]||0)+ +x.h});
   const people=empsForRange(a,b);
   let sched=0,pres=0,abs=0,late=0;
-  const rows=people.map(e=>{const s=attStats(e.id,a,b<todayISO()?b:todayISO());sched+=s.sched;pres+=s.present;abs+=s.absent;late+=s.late;return{e,s}}).filter(r=>r.s.h||r.s.sched);
+  const rows=people.map(e=>{const s=attStats(e.id,a,b<todayISO()?b:todayISO());sched+=s.sched;pres+=s.present;abs+=s.absent;late+=s.late;return{e,s}}).filter(r=>r.s.h||(r.s.sched&&!r.e.noRegister));
   const ja=Object.entries(byJ).sort((x,y)=>y[1]-x[1]),jm=Math.max(1,...ja.map(x=>x[1]));
   const days=[];for(let d=a;d<=b;d=addDays(d,1))days.push(d);
   const dm=Math.max(1,...days.map(d=>byD[d]||0));
@@ -860,7 +861,7 @@ let PG_KEY='',PG_MAP=new Map();
 function payGrossFor(id){const[a,b]=rangeOf(),k=a+b;if(PG_KEY!==k){PG_KEY=k;PG_MAP=new Map(payTotals(a,b).map(t=>[t.e.id,t.gross]))}return PG_MAP.get(id)||0}
 function regSort(){try{return localStorage.getItem('dagregister.regSort2')||'no'}catch(e){return 'no'}}
 function sortEmps(list){const m=regSort();return list.slice().sort((a,b)=>m==='no'?((a.no??1e9)-(b.no??1e9))||nm(a).localeCompare(nm(b)):nm(a).localeCompare(nm(b)))}
-function regEmps(ws){const days=weekDays(ws);return sortEmps(empsForRange(ws,days[6]).filter(e=>!(e.end&&e.end<ws)||days.some(d=>cellEntries(e.id,d).length)))}
+function regEmps(ws){const days=weekDays(ws);return sortEmps(empsForRange(ws,days[6]).filter(e=>(!(e.end&&e.end<ws)&&!e.noRegister)||days.some(d=>cellEntries(e.id,d).length)))}
 const PR_CSS='<style>.pr{font-family:Arial,Helvetica,sans-serif;color:#111;padding:8mm}.pr h2{margin:0 0 2px}.pr h3{margin:16px 0 6px;font-size:14px}.pr p{margin:0 0 10px;color:#444}.pr table{width:100%;border-collapse:collapse;margin-bottom:8px}.pr th,.pr td{border:1px solid #999;padding:4px 6px;font-size:11px;text-align:left;color:#111;background:#fff;position:static;text-transform:none;letter-spacing:0}.pr th{background:#eee!important}.pr .n{text-align:right;white-space:nowrap}.pr tr.tot td{font-weight:bold;background:#f4f4f4}.pr tr:hover td{background:#fff}.pr tr.tot:hover td{background:#f4f4f4}.pr .kp td{font-size:12px}.pr small{color:#555}@page{margin:10mm}</style>';
 function prDoc(title,sub,body){return PR_CSS+`<div class="pr"><h2>${esc(S.settings.company)} – ${esc(title)}</h2><p>${sub} · printed ${fmtDL(todayISO())}</p>${body}</div>`}
 function reportData(){
@@ -870,7 +871,7 @@ function reportData(){
   const byJ={},byJC={},byD={};
   ents.forEach(x=>{byJ[x.j]=(byJ[x.j]||0)+ +x.h;byJC[x.j]=(byJC[x.j]||0)+x.h*(x.r??emp(x.e).rate??0);byD[x.d]=(byD[x.d]||0)+ +x.h});
   let sched=0,pres=0,abs=0,late=0;
-  const rows=sortEmps(empsForRange(a,b)).map(e=>{const s=attStats(e.id,a,b<todayISO()?b:todayISO());sched+=s.sched;pres+=s.present;abs+=s.absent;late+=s.late;return{e,s}}).filter(r=>r.s.h||r.s.sched);
+  const rows=sortEmps(empsForRange(a,b)).map(e=>{const s=attStats(e.id,a,b<todayISO()?b:todayISO());sched+=s.sched;pres+=s.present;abs+=s.absent;late+=s.late;return{e,s}}).filter(r=>r.s.h||(r.s.sched&&!r.e.noRegister));
   const ja=Object.entries(byJ).sort((x,y)=>y[1]-x[1]);
   const days=[];for(let d=a;d<=b;d=addDays(d,1))days.push(d);
   return{a,b,tot,cost,byJ,byJC,byD,rows,ja,days,sched,pres,abs,late};
@@ -1158,11 +1159,12 @@ function buildRow(e,key){
     let rem=+ov.ot;const m=+SS().otRate||1.5;otRows.forEach(x=>{x.ord+=x.ot;x.ot=0;x.mult=m});
     for(let i=otRows.length-1;i>=0&&rem>0;i--){const x=otRows[i],take=Math.min(rem,x.h);x.ot=take;x.ord=x.h-take;rem-=take}}
   curRows.forEach(x=>{hours+=x.h;ordH+=x.ord;if(x.h)days++});otRows.forEach(x=>{otH+=x.ot});
+  if(monthly&&e.noRegister){hours=+e.fixedHours||173.32;ordH=hours;otH=0;otRows.forEach(x=>{x.ot=0})}
   if(monthly){
     const sal=salaryAt(e,b),wd=workdaysIn(a,b)||1;let from=a,to=b;if(e.start&&e.start>from)from=e.start;if(e.end&&e.end<to)to=e.end;
     const emp_wd=myDays.filter(d=>d>=from&&d<=to&&isWorkday(d)).length,part=emp_wd<wd;if(myDays.length)from=myDays[0]>from?myDays[0]:from;
     {const seg={};myDays.filter(d=>d>=from&&d<=to&&isWorkday(d)).forEach(d=>{const sv=salaryAt(e,d);seg[sv]=(seg[sv]||0)+1});const ks=Object.keys(seg);
-     if(ks.length<=1)add(earn,{code:'3601',desc:part?`Salary (${emp_wd}/${wd} working days)`:'Monthly salary',qty:'',rate:'',amt:r2((+ks[0]||sal)*emp_wd/wd)});
+     if(ks.length<=1)add(earn,{code:'3601',desc:part?`Salary (${emp_wd}/${wd} working days)`:'Monthly salary',qty:e.noRegister&&!part?h2(+e.fixedHours||173.32)+' h':'',rate:'',amt:r2((+ks[0]||sal)*emp_wd/wd)});
      else ks.forEach(sv=>add(earn,{code:'3601',desc:`Salary ${money(+sv)} (${seg[sv]}/${wd} working days)`,qty:'',rate:'',amt:r2(+sv*seg[sv]/wd)}));}
     let unpaid=0;for(const d of days7){const r=leaveOn(e.id,d);if(r&&!ltype(r.t).paid&&d>=from&&d<=to){const n=workdaysBetween(r.from,r.to||r.from)||1;unpaid+=Math.min(1,(+r.days||0)/n)}}
     if(unpaid)add(earn,{code:'3601',desc:`Unpaid leave (${h2(unpaid)} days)`,qty:'',rate:'',amt:-r2(sal/wd*unpaid)});
@@ -1348,7 +1350,7 @@ function slipHTML(r){
   const deds=[...r.ded.map(d=>[d.code==='OTH'?'':d.code,d.desc,d.amt]),...(r.repay?[['','Loan / advance repayment'+(r.loan.after>0?` (balance after: ${money(r.loan.after)})`:''),r.repay]]:[])];
   const totDed=deds.reduce((a,d)=>a+d[2],0);
   return `<div class="slip"><table style="width:100%;border:0"><tr><td style="border:0;vertical-align:top"><h3>${esc(s.company)}</h3>${esc(s.address).replace(/\n/g,'<br>')}</td><td style="border:0;text-align:right;vertical-align:top"><h3>PAYSLIP</h3>${r.label}<br>${fmtD(r.a)} to ${fmtD(r.b)} ${r.b.slice(0,4)}</td></tr></table>
-  <table style="width:100%;margin-top:10px"><tr><th style="width:24%">Employee number</th><td>${r.e.no??''}</td><th style="width:20%">Pay date</th><td>${fmtDL(r.payDate)}</td></tr><tr><th>Employee name</th><td>${esc(r.e.name)}</td><th>Designation</th><td>${esc(r.e.role||'')}</td></tr><tr><th>Date engaged</th><td>${r.e.start||''}</td><th>${r.monthly?'Monthly salary':'Hourly rate'}</th><td>${r.monthly?money(+r.e.salary||0):money(r.e.rate)}</td></tr><tr><th>Income tax no</th><td>${esc(x.taxNo||'')}</td><th>${r.monthly?'Hours on register':'Hours worked'}</th><td>${h2(r.hours)}${r.otH?` (overtime ${h2(r.otH)})`:''}</td></tr></table>
+  <table style="width:100%;margin-top:10px"><tr><th style="width:24%">Employee number</th><td>${r.e.no??''}</td><th style="width:20%">Pay date</th><td>${fmtDL(r.payDate)}</td></tr><tr><th>Employee name</th><td>${esc(r.e.name)}</td><th>Designation</th><td>${esc(r.e.role||'')}</td></tr><tr><th>Date engaged</th><td>${r.e.start||''}</td><th>${r.monthly?'Monthly salary':'Hourly rate'}</th><td>${r.monthly?money(+r.e.salary||0):money(r.e.rate)}</td></tr><tr><th>Income tax no</th><td>${esc(x.taxNo||'')}</td><th>${r.monthly?(r.e.noRegister?'Hours (fixed per month)':'Hours on register'):'Hours worked'}</th><td>${h2(r.hours)}${r.otH?` (overtime ${h2(r.otH)})`:''}</td></tr></table>
   <table style="width:100%;margin-top:10px"><tr><th colspan=5>EARNINGS</th></tr><tr><th style="width:9%">Code</th><th>Description</th><th style="width:13%">Hours / qty</th><th style="width:13%">Rate</th><th style="width:16%;text-align:right">Amount</th></tr>
   ${r.earn.filter(e=>INC[e.code].cash).map(e=>`<tr><td>${e.code}</td><td>${esc(e.desc)}</td><td>${e.qty}</td><td>${e.rate!==''?money(e.rate):''}</td><td style="text-align:right">${money(e.amt)}</td></tr>`).join('')}
   <tr><th colspan=4>Gross pay</th><td style="text-align:right"><b>${money(r.gross)}</b></td></tr></table>
@@ -1768,7 +1770,7 @@ document.addEventListener('click',async ev=>{
     case 'unmark':delete S.notes[v+'|'+todayISO()];save();closeModal();render();break;
     case 'stdday':{const d=todayISO(),h=+S.settings.std[dow(d)]||0;if(!h){toast('Standard hours for today is 0');return}
       if(holidayName(d)){toast('Today is a public holiday: '+holidayName(d));return}
-      let n=0;for(const e of activeEmps()){if(cellEntries(e.id,d).length||S.clocks[e.id]||S.notes[e.id+'|'+d]||leaveOn(e.id,d))continue;if(e.start&&e.start>d)continue;S.entries.push({id:uid(),e:e.id,d,j:S.settings.defJob,h,r:e.rate,src:'std'});n++}
+      let n=0;for(const e of activeEmps()){if(e.noRegister)continue;if(cellEntries(e.id,d).length||S.clocks[e.id]||S.notes[e.id+'|'+d]||leaveOn(e.id,d))continue;if(e.start&&e.start>d)continue;S.entries.push({id:uid(),e:e.id,d,j:S.settings.defJob,h,r:e.rate,src:'std'});n++}
       save();render();toast(n+' people given '+h+' h on '+job(S.settings.defJob).code);break}
     case 'wk':UI.week=v==='0'?weekStart(todayISO()):addDays(UI.week,7*+v);render();break;
     case 'cell':cellModal(t.dataset.e,t.dataset.d);break;
@@ -1788,7 +1790,7 @@ document.addEventListener('click',async ev=>{
       if(av){const amt=+av.value||0;const ex=S.adv.filter(x=>x.e===e&&x.d===d);S.adv=S.adv.filter(x=>!(x.e===e&&x.d===d));if(amt)S.adv.push({id:uid(),e,d,amt,note:ex[0]?.note||'Advance'})}
       save();closeModal();render();break}
     case 'fillweek':{let n=0;const days=weekDays(UI.week);
-      for(const e of activeEmps())for(const d of days){const h=+S.settings.std[dow(d)]||0;if(!h)continue;if(e.start&&d<e.start)continue;if(e.end&&d>e.end)continue;if(cellEntries(e.id,d).length||S.notes[e.id+'|'+d])continue;if(d>todayISO()||holidayName(d)||leaveOn(e.id,d))continue;S.entries.push({id:uid(),e:e.id,d,j:S.settings.defJob,h,r:e.rate,src:'std'});n++}
+      for(const e of activeEmps())for(const d of days){if(e.noRegister)continue;const h=+S.settings.std[dow(d)]||0;if(!h)continue;if(e.start&&d<e.start)continue;if(e.end&&d>e.end)continue;if(cellEntries(e.id,d).length||S.notes[e.id+'|'+d])continue;if(d>todayISO()||holidayName(d)||leaveOn(e.id,d))continue;S.entries.push({id:uid(),e:e.id,d,j:S.settings.defJob,h,r:e.rate,src:'std'});n++}
       save();render();toast(n+' days filled (up to today)');break}
     case 'csvweek':{const ws=UI.week,days=weekDays(ws);const emps=empsForRange(ws,days[6]);
       const rows=[['Emp no','Name',...days.map(d=>DOW[dow(d)]+' '+d),'Total hours','Rate','Wages']];
@@ -1818,6 +1820,7 @@ document.addEventListener('click',async ev=>{
       if(!v&&d.payType==='monthly'){if(!d.salary)return toast('Enter the monthly salary');d.rate=r2(d.salary*12/(52*weekStdHours()))}
       if(v&&isMonthly(emp(v)))delete d.rate;
       {const oh=m.querySelector('#pothr');if(oh)d.otHourly=+oh.value||0;}
+      d.noRegister=m.querySelector('#pnoreg').checked;d.fixedHours=+m.querySelector('#pfixh').value||173.32;if(d.noRegister)d.tax.otOn=false;
       if(v)Object.assign(emp(v),d);else S.emps.push({id:'e'+uid(),...d});save();closeModal();render();break}
     case 'delemp':if(confirm('Delete this person?')){S.emps=S.emps.filter(e=>e.id!==v);save();closeModal();render()}break;
     case 'range':UI.range=v;render();break;

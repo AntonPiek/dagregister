@@ -262,9 +262,9 @@ function canon(v){
   return JSON.stringify(v===undefined?null:v);
 }
 const SECRET_EMP=e=>!!e&&(e.payType==='monthly'||(e.payHist||[]).some(h=>h.type==='monthly'));
-function splitEmp(x){const pub={...x},tax={...(x.tax||{})};delete pub.salary;delete pub.rate;pub.payHist=(x.payHist||[]).map(h=>({from:h.from,type:h.type}));
-  const sec={salary:x.salary,payHist:x.payHist,rate:x.rate,rec:tax.rec,ytd:tax.ytd};delete tax.rec;delete tax.ytd;pub.tax=tax;return{pub,sec}}
-function mergeSec(e,sec){if(!sec)return;e.salary=sec.salary;if(sec.payHist)e.payHist=sec.payHist;e.rate=sec.rate;e.tax={...(e.tax||{}),rec:sec.rec,ytd:sec.ytd}}
+function splitEmp(x){const pub={...x},tax={...(x.tax||{})};delete pub.salary;delete pub.rate;delete pub.pov;pub.payHist=(x.payHist||[]).map(h=>({from:h.from,type:h.type}));
+  const sec={salary:x.salary,payHist:x.payHist,rate:x.rate,rec:tax.rec,ytd:tax.ytd,pov:x.pov};delete tax.rec;delete tax.ytd;pub.tax=tax;return{pub,sec}}
+function mergeSec(e,sec){if(!sec)return;e.salary=sec.salary;if(sec.payHist)e.payHist=sec.payHist;e.rate=sec.rate;e.pov=sec.pov;e.tax={...(e.tax||{}),rec:sec.rec,ytd:sec.ytd}}
 function toRecs(s){
   const m=new Map(),put=(k,id,d)=>m.set(k+SEP+id,canon(d)),own=typeof isOwner==='function'&&isOwner(),sec=new Map();
   s.emps.forEach(x=>{if(SECRET_EMP(x)){const p=splitEmp(x);sec.set(x.id,x);put('emp',x.id,p.pub);if(own)put('sec',x.id,p.sec)}else put('emp',x.id,x)});
@@ -1152,6 +1152,10 @@ function buildRow(e,key){
     const pym=addMonths(key.slice(1)+'-01',-1).slice(0,7);const thuOnOrBefore=d=>{while(dow(d)!==4)d=addDays(d,-1);return d};otPa=addDays(thuOnOrBefore(monthPayDate(pym)),1);otPb=thuOnOrBefore(payDate);if(e.end&&e.end<=b&&e.end>otPb)otPb=e.end;
     const wk=[];for(let w=weekStart(otPa);w<=otPb;w=addDays(w,7))wk.push(...weekDays(w).filter(d=>payTypeAt(e,d)==='monthly'));
     otRows=otForDays(e,wk).filter(x=>x.d>=otPa&&x.d<=otPb)}
+  const ov=(e.pov||{})[key]||{};
+  if(ov.ot!=null&&ov.ot!==''){ // overtime hours corrected by hand on the payslip
+    let rem=+ov.ot;const m=+SS().otRate||1.5;otRows.forEach(x=>{x.ord+=x.ot;x.ot=0;x.mult=m});
+    for(let i=otRows.length-1;i>=0&&rem>0;i--){const x=otRows[i],take=Math.min(rem,x.h);x.ot=take;x.ord=x.h-take;rem-=take}}
   curRows.forEach(x=>{hours+=x.h;ordH+=x.ord;if(x.h)days++});otRows.forEach(x=>{otH+=x.ot});
   if(monthly){
     const sal=salaryAt(e,b),wd=workdaysIn(a,b)||1;let from=a,to=b;if(e.start&&e.start>from)from=e.start;if(e.end&&e.end<to)to=e.end;
@@ -1199,7 +1203,8 @@ function buildRow(e,key){
     paye=r2(Math.max(0,Math.max(0,taxY)+Math.max(0,irrTax)-pPaye));
   }
   const uifBase=Math.min(sum(x=>INC[x.code].u&&INC[x.code].t!=='reg80')+0.8*sum(x=>INC[x.code].t==='reg80'),(+T.uifCeilingMonth||17712)*12/P);
-  const uif=uOn?r2(Math.max(0,uifBase)*(+T.uifRate||1)/100):0;
+  let uif=uOn?r2(Math.max(0,uifBase)*(+T.uifRate||1)/100):0;
+  const payeCalc=paye,uifCalc=uif;if(tOn&&ov.paye!=null&&ov.paye!=='')paye=r2(+ov.paye);if(uOn&&ov.uif!=null&&ov.uif!=='')uif=r2(+ov.uif);
   const sdl=(s.sdl&&(tOn||uOn))?r2(Math.max(0,taxable)*(+T.sdlRate||1)/100):0;
   if(tOn)ded.unshift({code:'4102',desc:'PAYE (income tax)',amt:paye});
   if(uOn)ded.splice(tOn?1:0,0,{code:'4141',desc:'UIF – employee 1%',amt:uif});
@@ -1211,7 +1216,7 @@ function buildRow(e,key){
   const codes={};earn.forEach(x=>codes[x.code]=r2((codes[x.code]||0)+x.amt));ded.forEach(x=>{if(x.code!=='OTH')codes[x.code]=r2((codes[x.code]||0)+x.amt)});er.forEach(x=>codes[x.code]=r2((codes[x.code]||0)+x.amt));
   if(uOn)codes['4141']=r2(uif*2);if(medCredit&&tOn)codes['4116']=medCredit;
   return{e,key,monthly,a,b,payDate,P,label:monthly?MON[+key.slice(6,8)-1]+' '+key.slice(1,5):`Week ${weekNo(key.slice(1))} · ${key.slice(1,5)}`,
-    _reg:reg,_irr:irr,_ret:retire,earn,ded,er,codes,hours,ordH,otH,days,gross,taxable:r2(taxable),nonTax:r2(nonTax),paye,uifEe:uif,uifEr:uif,sdl,tOn,uOn,on:tOn||uOn,
+    _reg:reg,_irr:irr,_ret:retire,ov,payeCalc,uifCalc,earn,ded,er,codes,hours,ordH,otH,days,gross,taxable:r2(taxable),nonTax:r2(nonTax),paye,uifEe:uif,uifEr:uif,sdl,tOn,uOn,on:tOn||uOn,
     loan:L,repay:L.repay,net:r2(preNet-L.repay),items:periodItems(e,key)};
 }
 function prevKeysTY(e,key,ty){ // earlier pay periods of the same kind in this tax year
@@ -1283,7 +1288,8 @@ function vPay(app){
   app.innerHTML=`<div class="row"><div><h1>Payroll · ${W?`Week ${weekNo(ws)}`:MON[+ym.slice(5,7)-1]+' '+ym.slice(0,4)}</h1><div class="muted">${W?`${fmtDL(ws)} → ${fmtDL(addDays(ws,6))} · hourly paid`:`${fmtD(payMonthRange(ym)[0])} → ${fmtD(payMonthRange(ym)[1])} ${ym.slice(0,4)} (Fri–Thu weeks) · pay date ${fmtDL(monthPayDate(ym))} · monthly salaried`}</div></div><span class="sp"></span>
   <div class="seg"><button class="${W?'on':''}" data-act="paymode" data-v="W">Weekly · hourly</button>${isOwner()?'':'<!--'}<button class="${W?'':'on'}" data-act="paymode" data-v="M">Monthly · salaried${nMonthly?' ('+nMonthly+')':''}</button>${isOwner()?'':'-->'}</div>
   <button class="btn icon" data-act="pw" data-v="-1">←</button><button class="btn" data-act="pw" data-v="0">${W?'This week':'This month'}</button><button class="btn icon" data-act="pw" data-v="1">→</button>
-  <button class="btn" data-act="loans">💰 Loans &amp; advances</button><button class="btn pri" data-act="printall">🖨 Print all payslips</button></div>
+  <button class="btn" data-act="loans">💰 Loans &amp; advances</button>${W?`<button class="btn" data-act="printmonthsum" title="One payslip per person for the whole payroll month">🖨 Monthly payslips (${MON[+payMonthOf(addDays(ws,6)).slice(5,7)-1]})</button>`:''}<button class="btn pri" data-act="printall">🖨 Print all payslips</button></div>
+  ${rows.length?`<div class="muted" style="margin-top:8px;font-size:12px">${rows.filter(r=>r.ov.ok).length} of ${rows.length} payslips checked. Click <b>Review</b> to check or correct a payslip before paying.</div>`:''}
   <div class="kpis"><div class="kpi"><span>People</span><b>${rows.length}</b></div><div class="kpi"><span>Gross</span><b style="font-size:20px">${money(T('gross'))}</b></div><div class="kpi"><span>PAYE</span><b style="font-size:20px">${money(T('paye'))}</b></div><div class="kpi"><span>UIF (employee)</span><b style="font-size:20px">${money(T('uifEe'))}</b></div><div class="kpi"><span>Loans / advances</span><b style="font-size:20px;color:var(--acc)">${money(T('repay'))}</b></div><div class="kpi"><span>Net to pay</span><b style="font-size:20px;color:var(--ok)">${money(T('net'))}</b></div></div>
   <div class="tablewrap"><table><thead><tr><th>Person</th><th class="num">${W?'Hours':'Salary'}</th><th class="num">Overtime</th><th class="num">Gross</th><th class="num">PAYE</th><th class="num">UIF</th><th class="num">Other ded.</th><th class="num">Loan balance</th><th>Deduct now</th><th class="num">Net pay</th><th></th></tr></thead><tbody>
   ${rows.map(r=>{const oth=r.ded.filter(x=>!['4102','4141'].includes(x.code)).reduce((a,x)=>a+x.amt,0),extra=r.earn.filter(x=>!['3601','3607'].includes(x.code)&&!x.auto);
@@ -1292,7 +1298,7 @@ function vPay(app){
    <td class="num">${r.tOn?money(r.paye):'<span class="muted" title="PAYE not deducted for this person / period">–</span>'}</td><td class="num">${r.uOn?money(r.uifEe):'<span class="muted">–</span>'}</td><td class="num">${oth?money(oth):''}</td>
    <td class="num">${r.loan.before||r.loan.given?money(r.loan.before+r.loan.given):''}</td>
    <td>${r.loan.before||r.loan.given||r.repay?`<input type="number" step="10" min="0" style="width:90px" data-repay="${r.e.id}|${key}" value="${r.loan.explicit?r.repay:''}" placeholder="${r.repay.toFixed(2)}" title="Amount to deduct for loans / advances this period">`:''}</td>
-   <td class="num"><b>${money(r.net)}</b></td><td style="white-space:nowrap"><button class="btn sm" data-act="payitems" data-v="${r.e.id}" title="Bonus, allowances, deductions…">+ Item${r.items.length?' ('+r.items.length+')':''}</button> <button class="btn sm" data-act="print1" data-v="${r.e.id}">🖨</button></td></tr>`}).join('')||`<tr><td colspan=11 class="empty">${W?'No hourly paid people with hours in this week.':'No monthly salaried people – set Pay type to “Monthly salary” under People.'}</td></tr>`}
+   <td class="num"><b>${money(r.net)}</b></td><td style="white-space:nowrap"><button class="btn sm ${r.ov.ok?'ok':'pri'}" data-act="reviewslip" data-v="${r.e.id}" title="Check and correct this payslip">${r.ov.ok?'✓ Checked':'Review'}</button> <button class="btn sm" data-act="print1" data-v="${r.e.id}" title="Print">🖨</button></td></tr>`}).join('')||`<tr><td colspan=11 class="empty">${W?'No hourly paid people with hours in this week.':'No monthly salaried people – set Pay type to “Monthly salary” under People.'}</td></tr>`}
   </tbody></table></div>
   <div class="muted sec" style="font-size:12px;line-height:1.6">Overtime: ${SS().otBasis==='weekly'?`only hours above ${SS().otWeekly} per Fri–Thu pay week (weekends included) at ×${SS().otRate}`:`hours above the standard day at ×${SS().otRate}, Sundays/public holidays ×${SS().otSunRate}`}. Salaried staff: overtime up to the last Thursday on or before the pay date is on that month's payslip; later overtime goes on the next month's payslip. Change a day's overtime in the register (⋯ on the day). “Deduct now” is filled in automatically (advances given this period plus loan instalments) – type a different amount to override. Use <b>+ Item</b> for bonuses, leave payouts, allowances, commission, pension or medical aid.</div>`;
 }
@@ -1335,8 +1341,55 @@ function slipHTML(r){
   <table style="width:100%;margin-top:10px"><tr><th colspan=3>DEDUCTIONS</th></tr>${deds.map(d=>`<tr><td style="width:9%">${d[0]}</td><td>${esc(d[1])}</td><td style="width:16%;text-align:right">${money(d[2])}</td></tr>`).join('')||'<tr><td colspan=3>None</td></tr>'}<tr><th colspan=2>Total deductions</th><td style="text-align:right"><b>${money(totDed)}</b></td></tr></table>
   <table style="width:100%;margin-top:10px"><tr><td class="net">NET PAY</td><td class="net" style="text-align:right">${money(r.net)}</td></tr></table>
   ${r.er.length||ytd?`<table style="width:100%;margin-top:10px">${r.er.length?`<tr><th style="width:30%">Employer contributions</th><td>${r.er.map(x=>x.code+' '+esc(x.desc)+' '+money(x.amt)).join(' · ')}</td></tr>`:''}${ytd?`<tr><th>Tax year to date</th><td>Gross ${money(ytd.taxGross+(+op.gross||0))} · PAYE ${money(ytd.paye+(+op.paye||0))} · UIF ${money(ytd.uifEe+(+op.uif||0)/2)}</td></tr>`:''}</table>`:''}
+  ${r.ov&&r.ov.note?`<div style="margin-top:10px;border:1px solid #999;padding:6px 8px"><b>Note:</b> ${esc(r.ov.note)}</div>`:''}
   <div style="margin-top:26px;display:flex;justify-content:space-between"><span>Employee signature: ____________________</span><span>Employer: ____________________</span></div></div>`;
 }
+/* ---------- payslip review / corrections ---------- */
+function curKey(){return UI.payMode==='M'?'M'+UI.payMonth:'W'+UI.payWeek}
+function setPov(eid,key,patch){const e=emp(eid);e.pov=e.pov||{};const o={...(e.pov[key]||{}),...patch};for(const k in o)if(o[k]===''||o[k]==null)delete o[k];if(Object.keys(o).length)e.pov[key]=o;else delete e.pov[key];save()}
+function reviewSlip(eid){
+  const e=emp(eid),key=curKey(),r=rowCached(e,key),ov=r.ov||{},W=key[0]==='W',autoOT=(()=>{const c={...e,pov:{}};return buildRow(c,key).otH})();
+  const rep_=(S.repay||{})[eid+'|'+key];
+  modal(`<div class="mhead">${avatar(e)}<div><h2>Review payslip – ${esc(e.name)}</h2><div class="muted">${r.label} · ${fmtD(r.a)} – ${fmtD(r.b)} · pay date ${fmtDL(r.payDate)}</div></div><button class="x" data-act="close">×</button></div>
+  <div class="grid2" style="align-items:start">
+   <div>
+    <div class="panel" style="padding:12px"><b>Hours</b><div class="muted" style="font-size:12px;margin:4px 0 8px">From the week register: ${h2(r.hours)} h${W?` (normal ${h2(r.ordH)} h)`:''}.</div>
+     <div class="row"><button class="btn sm" data-act="slipregister" data-v="${eid}">✎ Edit hours in the register</button></div>
+     ${otOn(e)?`<label class="f" style="margin-top:10px">Overtime hours on this payslip <span class="muted">(calculated: ${h2(autoOT)})</span><input type="number" step="0.25" min="0" data-pov="ot" value="${ov.ot??''}" placeholder="${h2(autoOT)}"></label>`:''}</div>
+    <div class="panel" style="padding:12px;margin-top:10px"><b>Tax &amp; UIF</b>
+     <div class="grid2" style="margin-top:8px">${r.tOn?`<label class="f">PAYE <span class="muted">(calculated ${money(r.payeCalc)})</span><input type="number" step="0.01" data-pov="paye" value="${ov.paye??''}" placeholder="${r.payeCalc.toFixed(2)}"></label>`:'<div class="muted" style="font-size:12px">No PAYE for this person / period.</div>'}
+     ${r.uOn?`<label class="f">UIF employee <span class="muted">(calculated ${money(r.uifCalc)})</span><input type="number" step="0.01" data-pov="uif" value="${ov.uif??''}" placeholder="${r.uifCalc.toFixed(2)}"></label>`:''}</div>
+     <div class="muted" style="font-size:11px;margin-top:4px">Leave empty to use the calculated amount. Changes flow into the EMP201 and IRP5.</div></div>
+    <div class="panel" style="padding:12px;margin-top:10px"><b>Loans &amp; advances</b>
+     <div class="muted" style="font-size:12px;margin:4px 0 8px">Owed before this payslip: ${money(r.loan.before+r.loan.given)}${r.loan.given?` (incl. ${money(r.loan.given)} given this period)`:''}</div>
+     <label class="f">Deduct on this payslip<input type="number" step="10" min="0" data-repay="${eid}|${key}" value="${rep_??''}" placeholder="${r.repay.toFixed(2)}"></label></div>
+    <div class="panel" style="padding:12px;margin-top:10px"><div class="row"><b>Extra items</b><span class="sp"></span><button class="btn sm" data-act="slipitems" data-v="${eid}">+ Bonus / allowance / deduction / leave payout</button></div>
+     <table style="margin-top:6px"><tbody>${r.items.map(i=>`<tr><td class="mono">${esc(i.code.replace('L',''))}</td><td>${esc(i.desc||itemLabel(i.code))}</td><td class="num">${money(+i.amt)}</td><td><button class="btn sm ghost" data-act="slipdelitem" data-v="${i.id}" data-e="${eid}">✕</button></td></tr>`).join('')||'<tr><td class="muted">None</td></tr>'}</tbody></table></div>
+    <label class="f" style="margin-top:10px">Note printed on the payslip<input type="text" data-pov="note" value="${esc(ov.note||'')}" placeholder="optional"></label>
+   </div>
+   <div><div style="background:#fff;border-radius:8px;overflow:auto;max-height:70vh;zoom:.8">${slipHTML(r)}</div></div>
+  </div>
+  <div class="row" style="margin-top:16px">${ov.ot!=null||ov.paye!=null||ov.uif!=null?`<button class="btn ghost" data-act="slipreset" data-v="${eid}">Reset corrections</button>`:''}${W?`<button class="btn" data-act="printmonth1" data-v="${eid}">🖨 Month summary</button>`:''}<span class="sp"></span>
+   <button class="btn" data-act="print1" data-v="${eid}">🖨 Print</button>${ov.ok?`<button class="btn" data-act="slipok" data-v="${eid}" data-ok="0">Undo checked</button>`:`<button class="btn ok" data-act="slipok" data-v="${eid}" data-ok="1">✓ Mark as checked</button>`}</div>
+  ${ov.ok?`<div class="muted" style="font-size:12px;margin-top:6px;text-align:right">Checked by ${esc(ov.ok.by||'')} on ${fmtD(ov.ok.at.slice(0,10))} ${ov.ok.at.slice(11,16)}</div>`:''}`,m=>{m.dataset.e=eid},'wide');
+}
+function weekKeysInMonth(ym){const[a,b]=payMonthRange(ym),o=[];for(let ws=a;addDays(ws,6)<=b;ws=addDays(ws,7))o.push('W'+ws);return o}
+function monthSummary(e,ym){
+  const rows=weekKeysInMonth(ym).map(k=>rowCached(e,k)).filter(r=>r.hours>0||r.gross>0||r.repay>0);if(!rows.length)return null;
+  const grp=(arr,f)=>{const m=new Map();arr.forEach(x=>{const k=x.code+'|'+f(x);const o=m.get(k)||{code:x.code,desc:f(x),qty:0,amt:0,hasQty:false};o.amt=r2(o.amt+x.amt);const q=parseFloat(x.qty);if(!isNaN(q)){o.qty+=q;o.hasQty=true}m.set(k,o)});return[...m.values()]};
+  const earn=grp(rows.flatMap(r=>r.earn.filter(x=>INC[x.code].cash)),x=>x.desc.replace(/\s*\(.*\)$/,'')),ded=grp(rows.flatMap(r=>[...r.ded,...(r.repay?[{code:'',desc:'Loan / advance repayment',amt:r.repay}]:[])]),x=>x.desc),er=grp(rows.flatMap(r=>r.er),x=>x.desc);
+  const S_=k=>r2(rows.reduce((a,r)=>a+(+r[k]||0),0));const[a,b]=payMonthRange(ym);
+  return{e,ym,a,b,rows,earn,ded,er,gross:S_('gross'),net:S_('net'),hours:S_('hours'),otH:S_('otH'),paye:S_('paye'),uif:S_('uifEe'),loanAfter:rows[rows.length-1].loan.after};
+}
+function slipMonthHTML(M){const s=S.settings,e=M.e;
+  return `<div class="slip"><table style="width:100%;border:0"><tr><td style="border:0;vertical-align:top"><h3>${esc(s.company)}</h3>${esc(s.address).replace(/\n/g,'<br>')}</td><td style="border:0;text-align:right;vertical-align:top"><h3>MONTHLY PAYSLIP SUMMARY</h3>${MON[+M.ym.slice(5,7)-1]} ${M.ym.slice(0,4)} payroll<br>${fmtD(M.a)} to ${fmtD(M.b)} ${M.b.slice(0,4)} · ${M.rows.length} weekly pays</td></tr></table>
+  <table style="width:100%;margin-top:10px"><tr><th style="width:24%">Employee number</th><td>${e.no??''}</td><th style="width:20%">Hourly rate</th><td>${money(e.rate)}</td></tr><tr><th>Employee name</th><td>${esc(e.name)}</td><th>Designation</th><td>${esc(e.role||'')}</td></tr><tr><th>Income tax no</th><td>${esc(etax(e).taxNo||'')}</td><th>Hours worked</th><td>${h2(M.hours)}${M.otH?` (overtime ${h2(M.otH)})`:''}</td></tr></table>
+  <table style="width:100%;margin-top:10px"><tr><th>Week</th><th>Pay date</th><th style="text-align:right">Hours</th><th style="text-align:right">Gross</th><th style="text-align:right">Deductions</th><th style="text-align:right">Net paid</th></tr>${M.rows.map(r=>`<tr><td>${weekNo(r.a)}</td><td>${fmtD(r.payDate)}</td><td style="text-align:right">${h2(r.hours)}</td><td style="text-align:right">${money(r.gross)}</td><td style="text-align:right">${money(r.gross-r.net)}</td><td style="text-align:right">${money(r.net)}</td></tr>`).join('')}<tr><th colspan=3>Month total</th><td style="text-align:right"><b>${money(M.gross)}</b></td><td style="text-align:right"><b>${money(M.gross-M.net)}</b></td><td style="text-align:right"><b>${money(M.net)}</b></td></tr></table>
+  <table style="width:100%;margin-top:10px"><tr><th colspan=4>EARNINGS FOR THE MONTH</th></tr><tr><th style="width:9%">Code</th><th>Description</th><th style="width:14%">Hours</th><th style="width:16%;text-align:right">Amount</th></tr>${M.earn.map(x=>`<tr><td>${x.code}</td><td>${esc(x.desc)}</td><td>${x.hasQty?h2(x.qty)+' h':''}</td><td style="text-align:right">${money(x.amt)}</td></tr>`).join('')}<tr><th colspan=3>Gross pay</th><td style="text-align:right"><b>${money(M.gross)}</b></td></tr></table>
+  <table style="width:100%;margin-top:10px"><tr><th colspan=3>DEDUCTIONS FOR THE MONTH</th></tr>${M.ded.map(x=>`<tr><td style="width:9%">${x.code==='OTH'?'':x.code}</td><td>${esc(x.desc)}</td><td style="width:16%;text-align:right">${money(x.amt)}</td></tr>`).join('')||'<tr><td colspan=3>None</td></tr>'}<tr><th colspan=2>Total deductions</th><td style="text-align:right"><b>${money(M.gross-M.net)}</b></td></tr></table>
+  <table style="width:100%;margin-top:10px"><tr><td class="net">NET PAID FOR THE MONTH</td><td class="net" style="text-align:right">${money(M.net)}</td></tr></table>
+  ${M.er.length?`<table style="width:100%;margin-top:10px"><tr><th style="width:30%">Employer contributions</th><td>${M.er.map(x=>x.code+' '+esc(x.desc)+' '+money(x.amt)).join(' · ')}</td></tr>${M.loanAfter>0?`<tr><th>Loan balance after month</th><td>${money(M.loanAfter)}</td></tr>`:''}</table>`:''}
+  <div style="margin-top:26px;display:flex;justify-content:space-between"><span>Employee signature: ____________________</span><span>Employer: ____________________</span></div></div>`}
 /* ---------- SARS: EMP201 / EMP501 / certificates ---------- */
 function emp201Due(ym){let d=addMonths(ym+'-07',1);while(dow(d)===0||dow(d)===6||holidayName(d))d=addDays(d,-1);return d}
 function monthsOfTY(ty){const o=[];for(let i=0;i<12;i++)o.push(addMonths(tyStart(ty),i).slice(0,7));return o}
@@ -1639,7 +1692,7 @@ function modal(html,onMount,cls=''){
   const m=s.firstElementChild;onMount&&onMount(m);
   const f=m.querySelector('input[type=text],input[type=number]');if(f&&!('ontouchstart' in window))f.focus();
 }
-function closeModal(){$('#scrim')?.remove();if(pendingRender){pendingRender=false;render()}}
+function closeModal(){const back=$('#scrim')?.dataset.back;$('#scrim')?.remove();if(back){setTimeout(()=>reviewSlip(back),0);return}if(pendingRender){pendingRender=false;render()}}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 
 /* ---------- events ---------- */
@@ -1751,6 +1804,15 @@ document.addEventListener('click',async ev=>{
     case 'csvall':dl('time-entries-all.csv',entriesCSV());break;
     case 'pw':if(UI.payMode==='M')UI.payMonth=v==='0'?payMonthOf(todayISO()):addMonths(UI.payMonth+'-01',+v).slice(0,7);else UI.payWeek=v==='0'?weekStart(todayISO()):addDays(UI.payWeek,7*+v);render();break;
     case 'paymode':UI.payMode=v;render();break;
+    case 'reviewslip':reviewSlip(v);break;
+    case 'slipok':setPov(v,curKey(),{ok:t.dataset.ok==='1'?{by:(ME&&(ME.name||ME.email))||'',at:new Date().toISOString()}:null});reviewSlip(v);render();break;
+    case 'slipreset':setPov(v,curKey(),{ot:null,paye:null,uif:null});reviewSlip(v);render();break;
+    case 'slipitems':payItemsModal(v);document.getElementById('scrim').dataset.back=v;break;
+    case 'slipdelitem':S.items=S.items.filter(i=>i.id!==v);S.leave=S.leave.filter(l=>l.item!==v);save();reviewSlip(t.dataset.e);render();break;
+    case 'slipregister':{const e=emp(v),k=curKey();closeModal();UI.tab='register';UI.week=k[0]==='W'?k.slice(1):weekStart(keyRange(k)[0]);render();break}
+    case 'printmonth1':{const e=emp(v),M=monthSummary(e,payMonthOf(addDays(UI.payWeek,6)));if(M)doPrint(slipMonthHTML(M));break}
+    case 'printmonthsum':{const ym=payMonthOf(addDays(UI.payWeek,6)),ws=weekKeysInMonth(ym).map(k=>k.slice(1)),ids=new Set();ws.forEach(w=>weekRows(w).forEach(r=>ids.add(r.e.id)));
+      const ms=[...ids].map(id=>monthSummary(emp(id),ym)).filter(Boolean).sort((a,b)=>(a.e.no??1e9)-(b.e.no??1e9));if(!ms.length)return toast('No weekly pay in this month');doPrint(ms.map(slipMonthHTML).join(''));break}
     case 'paychange':if(SECRET_EMP(emp(v))&&!isOwner())return toast('Only owners can change salaried pay');payChangeModal(v);break;
     case 'savepaychange':{const m=t.closest('.modal'),e=emp(v),type=m.querySelector('#pcT').value,amt=+m.querySelector('#pcA').value||0,from=payChangeFrom(m);
       if(!amt)return toast('Enter the amount');
@@ -1802,7 +1864,8 @@ document.addEventListener('change',ev=>{
   const t=ev.target;
   if(['pcT','pcW','pcC','pcA'].includes(t.id)){updPayChange(t.closest('.modal'))}
   if(['itc','itDays','itRate'].includes(t.id))updItemForm(t.closest('.modal'));
-  if(t.dataset.repay){const k=t.dataset.repay;if(t.value==='')delete S.repay[k];else S.repay[k]=+t.value;save();render();return}
+  if(t.dataset.pov){const m=t.closest('.modal'),eid=m.dataset.e;setPov(eid,curKey(),{[t.dataset.pov]:t.dataset.pov==='note'?t.value.trim():(t.value===''?null:+t.value)});render();reviewSlip(eid);return}
+  if(t.dataset.repay){const k=t.dataset.repay;if(t.value==='')delete S.repay[k];else S.repay[k]=+t.value;save();render();const m=t.closest('.modal');if(m&&m.dataset.e)reviewSlip(m.dataset.e);return}
   if(t.dataset.act==='codesfrom'){UI.codesFrom=t.value;render();return}
   if(t.dataset.act==='codesto'){UI.codesTo=t.value;render();return}
   if(t.dataset.act==='sarsty'){UI.sarsTY=+t.value;render();return}

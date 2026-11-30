@@ -1096,9 +1096,10 @@ const onPayroll=e=>taxOn(e)||uifOn(e);
 function otOn(e){const x=etax(e);if(x.otOn!=null)return !!x.otOn;return isMonthly(e)?(+e.salary||0)*12<=(+SS().otThreshold||261748.43):e.type!=='Subcontractor'}
 function annualTax(inc,T,age){let tax=0;for(const[lo,base,rate]of T.brackets)if(inc>lo)tax=base+(inc-lo)*rate/100;tax-=T.primary;if(age>=65)tax-=T.secondary;if(age>=75)tax-=T.tertiary;return Math.max(0,tax)}
 /* overtime split per day: returns {ord, ot, mult} */
+const rulesStart=()=>payMonthRange(payMonthOf(SS().start))[0]; // first day of the payroll month in which the new payroll rules start (Fri 30 Oct 2026 for November)
 function dayOT(e,d){
   const h=cellHours(e.id,d);if(!h)return{ord:0,ot:0,mult:1,h:0};
-  if(!otOn(e))return{ord:h,ot:0,mult:1,h};
+  if(!otOn(e)||d<rulesStart())return{ord:h,ot:0,mult:1,h};
   const s=SS(),ov=(S.ot||{})[e.id+'|'+d],weekly=s.otBasis==='weekly',sun=!weekly&&(dow(d)===0||!!holidayName(d)),mult=sun?(+s.otSunRate||2):(+s.otRate||1.5);
   if(ov!=null&&ov!=='')return{ord:Math.max(0,h-(+ov)),ot:Math.min(h,+ov),mult,h,manual:1};
   if(weekly)return{ord:h,ot:0,mult,h,weekly:1};
@@ -1157,7 +1158,7 @@ function buildRow(e,key){
     leavePay(e,a,b).forEach(x=>add(earn,{code:'3601',desc:x.label+' (paid leave)',qty:h2(x.h)+' h',rate:x.rate,amt:r2(x.h*x.rate)}));
   }
   // recurring + once-off items
-  const items=[...((etax(e).rec)||[]).filter(i=>+i.amt&&(!i.from||payDate>=i.from)&&monthly===(payTypeAt(e,b)==='monthly')).map(i=>({...i,rec:1})),...periodItems(e,key)];
+  const items=[...((etax(e).rec)||[]).filter(i=>+i.amt&&(!i.from||payDate>=i.from)&&a>=rulesStart()&&monthly===(payTypeAt(e,b)==='monthly')).map(i=>({...i,rec:1})),...periodItems(e,key)];
   const legacy=(S.deds||{})[e.id+'|'+(monthly?key:key.slice(1))];if(legacy&&+legacy.amt)items.push({code:'OTH',amt:+legacy.amt,desc:legacy.label||'Deduction',legacy:1});
   for(const it of items){const c=it.code==='3605L'?'3605':it.code,amt=r2(+it.amt||0);
     if(INC[c])add(earn,{code:c,desc:it.desc||itemLabel(it.code),qty:'',rate:'',amt,id:it.id,rec:it.rec});
@@ -1455,7 +1456,7 @@ function codesData(a,b){
   const order=Object.keys(all).sort();return{ts,all,order};
 }
 function sarsCodes(el){
-  UI.codesFrom=UI.codesFrom||tyStart(UI.sarsTY);UI.codesTo=UI.codesTo||todayISO();
+  UI.codesFrom=UI.codesFrom||(SS().start>tyStart(UI.sarsTY)?SS().start:tyStart(UI.sarsTY));UI.codesTo=UI.codesTo||todayISO();
   const D=codesData(UI.codesFrom,UI.codesTo);
   el.innerHTML=`<div class="row"><label class="f">From (pay date)<input type="date" data-act="codesfrom" value="${UI.codesFrom}"></label><label class="f">To<input type="date" data-act="codesto" value="${UI.codesTo}"></label><span class="sp"></span><button class="btn pri" data-act="printcodes">🖨 Print codes report</button></div>
   <div class="grid2 sec"><div class="tablewrap"><table><thead><tr><th>Code</th><th>Description</th><th class="num">Amount</th></tr></thead><tbody>${D.order.map(c=>`<tr><td class="mono">${c}</td><td>${esc(codeDesc(c))}</td><td class="num">${money(D.all[c])}</td></tr>`).join('')||'<tr><td colspan=3 class="muted">No payroll in this period.</td></tr>'}</tbody></table></div>

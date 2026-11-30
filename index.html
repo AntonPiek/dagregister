@@ -478,12 +478,13 @@ const emp=id=>IDX.emp.get(id)||{name:'?',nick:'?',color:'#888',rate:0};
 const job=id=>IDX.job.get(id)||{name:'(deleted job)',code:'—',color:'#666'};
 const nm=e=>e.nick||e.name;
 const avatar=e=>`<div class="av" style="background:${e.color}">${esc(initials(nm(e)))}</div>`;
-const activeEmps=()=>S.emps.filter(e=>e.active).sort((a,b)=>nm(a).localeCompare(nm(b)));
+const byNo=(a,b)=>((a.no??1e9)-(b.no??1e9))||nm(a).localeCompare(nm(b));
+const activeEmps=()=>S.emps.filter(e=>e.active).sort(byNo);
 function empsForRange(a,b){
   const ids=new Set();
   for(const en of S.entries)if(en.d>=a&&en.d<=b)ids.add(en.e);
   for(const k in S.notes){const[e,d]=k.split('|');if(d>=a&&d<=b)ids.add(e)}
-  return S.emps.filter(e=>ids.has(e.id)||(e.active&&(!e.start||e.start<=b))).sort((x,y)=>nm(x).localeCompare(nm(y)));
+  return S.emps.filter(e=>ids.has(e.id)||(e.active&&(!e.start||e.start<=b))).sort(byNo);
 }
 const openJobs=()=>S.jobs.filter(j=>j.status==='active');
 function roundH(mins){const r=+S.settings.round||1;return Math.round(mins/r)*r/60}
@@ -746,7 +747,7 @@ function jobModal(id){
     const dates=ents.map(x=>x.d).sort();
     stats=`<div class="kpis" style="margin-top:0"><div class="kpi"><span>Hours</span><b>${h2(tot)}</b></div>${money_on()?`<div class="kpi"><span>Labour cost</span><b style="font-size:20px">${money(cost)}</b></div>`:''}<div class="kpi"><span>Quote left</span><b style="color:${j.quote&&tot>j.quote?'var(--bad)':'inherit'}">${j.quote?h2(j.quote-tot):'—'}</b></div><div class="kpi"><span>Period</span><b style="font-size:14px">${dates.length?fmtD(dates[0])+' – '+fmtD(dates.at(-1)):'—'}</b></div></div>
     ${wks.length?`<div class="muted" style="font-size:12px">Hours per week</div><div class="cols" style="height:90px">${wks.map(w=>`<div title="Wk ${weekNo(w)}: ${h2(byW[w])} h" style="height:${byW[w]/mx*100}%;background:${j.color}"></div>`).join('')}</div>`:''}
-    <table style="margin:14px 0"><thead><tr><th>Person</th><th class="num">Hours</th>${money_on()?'<th class="num">Cost</th>':''}</tr></thead><tbody>${Object.entries(byP).sort((a,b)=>b[1].h-a[1].h).map(([e,v])=>`<tr><td>${esc(nm(emp(e)))}</td><td class="num">${h2(v.h)}</td>${money_on()?`<td class="num">${money(v.c)}</td>`:''}</tr>`).join('')||'<tr><td colspan=3 class="muted">No hours yet.</td></tr>'}</tbody></table><hr>`;
+    <table style="margin:14px 0"><thead><tr><th>Person</th><th class="num">Hours</th>${money_on()?'<th class="num">Cost</th>':''}</tr></thead><tbody>${Object.entries(byP).sort((a,b)=>byNo(emp(a[0]),emp(b[0]))).map(([e,v])=>`<tr><td>${esc(nm(emp(e)))}</td><td class="num">${h2(v.h)}</td>${money_on()?`<td class="num">${money(v.c)}</td>`:''}</tr>`).join('')||'<tr><td colspan=3 class="muted">No hours yet.</td></tr>'}</tbody></table><hr>`;
   }
   modal(`<div class="mhead"><span class="dot" style="background:${j.color};width:14px;height:14px"></span><h2>${id?esc(j.code+' · '+j.name):'New job'}</h2><button class="x" data-act="close">×</button></div>
   ${stats}
@@ -848,7 +849,7 @@ function vReports(app){
   <div class="grid2"><div class="panel"><div class="row"><h2>Hours by job</h2><span class="sp"></span><button class="btn sm ghost" data-act="printrep" data-v="jobs" title="Print this">🖨</button></div>${ja.map(([j,h])=>`<div class="hbar"><div class="lbl" title="${esc(job(j).name)}">${esc(job(j).code)} · ${esc(job(j).name)}</div><div class="t"><i style="width:${h/jm*100}%;background:${job(j).color}"></i></div><div class="mono" style="text-align:right">${h2(h)} h</div></div>`).join('')||'<div class="muted">No hours.</div>'}</div>
   <div class="panel"><div class="row"><h2>Hours per day</h2><span class="sp"></span><button class="btn sm ghost" data-act="printrep" data-v="days" title="Print this">🖨</button></div><div class="cols">${days.map(d=>`<div title="${fmtDL(d)}: ${h2(byD[d]||0)} h" style="height:${(byD[d]||0)/dm*100}%;${dow(d)===5?'box-shadow:-2px 0 0 var(--line)':''}"></div>`).join('')}</div><div class="row muted" style="font-size:11px;margin-top:4px"><span>${fmtD(a)}</span><span class="sp"></span><span>${fmtD(b)}</span></div></div></div>
   <div class="row sec"><h2 style="margin:0">Per person</h2><span class="sp"></span><button class="btn sm" data-act="printrep" data-v="people">🖨 Print</button></div><div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>Person</th><th class="num">Hours</th><th class="num">Days worked</th><th class="num">Work days</th><th class="num">Attendance</th><th class="num">Absent</th><th class="num">Late/early</th>${money_on()?'<th class="num" title="Payroll gross for pay dates in this period">Wages (payroll)</th>':''}</tr></thead><tbody>
-  ${rows.sort((x,y)=>y.s.h-x.s.h).map(({e,s})=>`<tr data-act="emp" data-v="${e.id}" style="cursor:pointer"><td><div class="namecell">${avatar(e)}<b>${esc(nm(e))}</b></div></td><td class="num">${h2(s.h)}</td><td class="num">${s.present}</td><td class="num">${s.sched}</td><td class="num" style="color:${s.sched&&s.present/s.sched<.85?'var(--bad)':'inherit'}">${s.sched?Math.round(s.present/s.sched*100)+'%':'—'}</td><td class="num">${s.absent||''}</td><td class="num">${s.late||''}</td>${money_on()?`<td class="num">${money(payGrossFor(e.id))}</td>`:''}</tr>`).join('')}
+  ${rows.sort((x,y)=>byNo(x.e,y.e)).map(({e,s})=>`<tr data-act="emp" data-v="${e.id}" style="cursor:pointer"><td><div class="namecell">${avatar(e)}<b>${esc(nm(e))}</b></div></td><td class="num">${h2(s.h)}</td><td class="num">${s.present}</td><td class="num">${s.sched}</td><td class="num" style="color:${s.sched&&s.present/s.sched<.85?'var(--bad)':'inherit'}">${s.sched?Math.round(s.present/s.sched*100)+'%':'—'}</td><td class="num">${s.absent||''}</td><td class="num">${s.late||''}</td>${money_on()?`<td class="num">${money(payGrossFor(e.id))}</td>`:''}</tr>`).join('')}
   </tbody></table></div>
   ${money_on()?(()=>{const D=codesData(a,b);return `<div class="row sec"><h2 style="margin:0">Payroll by SARS code <span class="muted" style="font-size:12px;font-weight:400">(payslips with pay date in this period)</span></h2><span class="sp"></span><button class="btn sm" data-act="printrep" data-v="codes">🖨 Print</button></div><div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>Employee</th>${D.order.map(c=>`<th class="num" title="${esc(codeDesc(c))}">${c}</th>`).join('')}<th class="num">Net paid</th></tr></thead><tbody>${D.ts.map(t=>`<tr><td>${esc(t.e.name)}</td>${D.order.map(c=>`<td class="num">${t.codes[c]?money(t.codes[c]):''}</td>`).join('')}<td class="num">${money(t.net)}</td></tr>`).join('')||'<tr><td class="muted">No payslips in this period.</td></tr>'}${D.ts.length?`<tr><td><b>Total</b></td>${D.order.map(c=>`<td class="num"><b>${money(D.all[c])}</b></td>`).join('')}<td class="num"><b>${money(D.ts.reduce((x,t)=>x+t.net,0))}</b></td></tr>`:''}</tbody></table></div><div class="muted" style="font-size:11px;margin-top:4px">${D.order.map(c=>c+' '+esc(codeDesc(c))).join(' · ')}</div>`})():''}`;
 }
@@ -857,7 +858,7 @@ function vReports(app){
 /* ---------- sorting & print helpers ---------- */
 let PG_KEY='',PG_MAP=new Map();
 function payGrossFor(id){const[a,b]=rangeOf(),k=a+b;if(PG_KEY!==k){PG_KEY=k;PG_MAP=new Map(payTotals(a,b).map(t=>[t.e.id,t.gross]))}return PG_MAP.get(id)||0}
-function regSort(){try{return localStorage.getItem('dagregister.regSort')||'name'}catch(e){return 'name'}}
+function regSort(){try{return localStorage.getItem('dagregister.regSort2')||'no'}catch(e){return 'no'}}
 function sortEmps(list){const m=regSort();return list.slice().sort((a,b)=>m==='no'?((a.no??1e9)-(b.no??1e9))||nm(a).localeCompare(nm(b)):nm(a).localeCompare(nm(b)))}
 function regEmps(ws){const days=weekDays(ws);return sortEmps(empsForRange(ws,days[6]).filter(e=>!(e.end&&e.end<ws)||days.some(d=>cellEntries(e.id,d).length)))}
 const PR_CSS='<style>.pr{font-family:Arial,Helvetica,sans-serif;color:#111;padding:8mm}.pr h2{margin:0 0 2px}.pr h3{margin:16px 0 6px;font-size:14px}.pr p{margin:0 0 10px;color:#444}.pr table{width:100%;border-collapse:collapse;margin-bottom:8px}.pr th,.pr td{border:1px solid #999;padding:4px 6px;font-size:11px;text-align:left;color:#111;background:#fff;position:static;text-transform:none;letter-spacing:0}.pr th{background:#eee!important}.pr .n{text-align:right;white-space:nowrap}.pr tr.tot td{font-weight:bold;background:#f4f4f4}.pr tr:hover td{background:#fff}.pr tr.tot:hover td{background:#f4f4f4}.pr .kp td{font-size:12px}.pr small{color:#555}@page{margin:10mm}</style>';
@@ -983,7 +984,7 @@ function leaveModal(id,pre={}){
   const lid=id||uid();
   const r=id?(S.leave||[]).find(x=>x.id===id):{e:pre.e||activeEmps()[0]?.id,t:pre.t||'annual',from:pre.d||todayISO(),to:pre.d||todayISO(),days:'',note:'',cert:false};
   modal(`<div class="mhead"><h2>${id?'Edit leave':'Record leave'}</h2><button class="x" data-act="close">×</button></div>
-  <div class="grid2"><label class="f">Person<select id="lve">${S.emps.filter(e=>e.active||e.id===r.e).sort((a,b)=>nm(a).localeCompare(nm(b))).map(e=>`<option value="${e.id}" ${e.id===r.e?'selected':''}>${esc(nm(e))} – ${esc(e.name)}</option>`).join('')}</select></label>
+  <div class="grid2"><label class="f">Person<select id="lve">${S.emps.filter(e=>e.active||e.id===r.e).sort(byNo).map(e=>`<option value="${e.id}" ${e.id===r.e?'selected':''}>${esc(nm(e))} – ${esc(e.name)}</option>`).join('')}</select></label>
   <label class="f">Type<select id="lvt">${LS().types.map(t=>`<option value="${t.id}" ${t.id===r.t?'selected':''}>${esc(t.name)}${t.paid?'':' (unpaid)'}</option>`).join('')}</select></label></div>
   <div class="grid3" style="margin-top:12px"><label class="f">From<input type="date" id="lvf" value="${r.from}"></label><label class="f">To<input type="date" id="lvto" value="${r.to||r.from}"></label><label class="f">Working days<input type="number" step="0.5" min="0" id="lvd" value="${r.days}"></label></div>
   <div class="muted" id="lvinfo" style="font-size:12px;margin-top:8px"></div>
@@ -1260,8 +1261,8 @@ function loanFor(e,key,a,b,payDate,preNet){
 const PR_CACHE=new Map();
 function rowCached(e,key){const k=e.id+'|'+key;if(!PR_CACHE.has(k))PR_CACHE.set(k,buildRow(e,key));return PR_CACHE.get(k)}
 const _prClear=PR_CACHE.clear.bind(PR_CACHE);PR_CACHE.clear=()=>{_prClear();LOAN_CACHE.clear();OT_CACHE.clear()};
-function weekRows(ws){const we=addDays(ws,6);return empsForRange(ws,we).filter(e=>weekDays(ws).some(d=>payTypeAt(e,d)!=='monthly')).map(e=>rowCached(e,'W'+ws)).filter(r=>r.hours>0||r.gross>0||r.repay>0||r.loan.given>0)}
-function monthRows(ym){if(!isOwner())return[];const[a,b]=payMonthRange(ym);return S.emps.filter(e=>(payTypeAt(e,a)==='monthly'||payTypeAt(e,b)==='monthly')&&(!e.start||e.start<=b)&&(!e.end||e.end>=a)&&(e.active||S.entries.some(x=>x.e===e.id&&x.d>=a&&x.d<=b)||(e.end&&e.end>=a))).map(e=>rowCached(e,'M'+ym)).filter(r=>r.gross>0||r.repay>0)}
+function weekRows(ws){const we=addDays(ws,6);return empsForRange(ws,we).filter(e=>weekDays(ws).some(d=>payTypeAt(e,d)!=='monthly')).map(e=>rowCached(e,'W'+ws)).filter(r=>r.hours>0||r.gross>0||r.repay>0||r.loan.given>0).sort((a,b)=>byNo(a.e,b.e))}
+function monthRows(ym){if(!isOwner())return[];const[a,b]=payMonthRange(ym);return S.emps.filter(e=>(payTypeAt(e,a)==='monthly'||payTypeAt(e,b)==='monthly')&&(!e.start||e.start<=b)&&(!e.end||e.end>=a)&&(e.active||S.entries.some(x=>x.e===e.id&&x.d>=a&&x.d<=b)||(e.end&&e.end>=a))).map(e=>rowCached(e,'M'+ym)).filter(r=>r.gross>0||r.repay>0).sort((a,b)=>byNo(a.e,b.e))}
 function payRows(ws){return weekRows(ws)} // compatibility
 function payWeeksIn(a,b){const out=[];let ws=weekStart(a);if(addDays(ws,6)<a)ws=addDays(ws,7);for(;addDays(ws,6)<=b;ws=addDays(ws,7))out.push(ws);return out}
 function rowsByPayDate(a,b){
@@ -1277,7 +1278,7 @@ function payTotals(a,b){
     if(r.gross>0){t.weeks++;if(!t.first)t.first=r.payDate;t.last=r.payDate;if(r.on&&!t.firstTax)t.firstTax=r.a}
     for(const c in r.codes)t.codes[c]=r2((t.codes[c]||0)+r.codes[c]);
   }
-  return [...m.values()];
+  return [...m.values()].sort((a,b)=>byNo(a.e,b.e));
 }
 /* ---------- Payroll view ---------- */
 function vPay(app){
@@ -1315,7 +1316,7 @@ function payItemsModal(eid,pre){
 }
 function updItemForm(m){const lv=m.querySelector('#itc').value==='3605L';m.querySelector('#lvpay').style.display=lv?'':'none';if(lv){const d=+m.querySelector('#itDays').value||0,r=+m.querySelector('#itRate').value||0;if(d)m.querySelector('#ita').value=r2(d*r)}}
 function loansModal(){
-  const list=S.emps.filter(e=>loanEvents(e).length||e.active).sort((a,b)=>nm(a).localeCompare(nm(b)));
+  const list=S.emps.filter(e=>loanEvents(e).length||e.active).sort(byNo);
   const bal=e=>{const W=!isMonthly(e),k=W?'W'+weekStart(todayISO()):'M'+todayISO().slice(0,7);const r=rowCached(e,k);return r.loan.after};
   modal(`<div class="mhead"><h2>Loans &amp; advances</h2><button class="x" data-act="close">×</button></div>
   <div class="tablewrap"><table><thead><tr><th>Person</th><th class="num">Given (all time)</th><th class="num">Balance after current payslip</th><th>Active loans</th></tr></thead><tbody>
@@ -1780,7 +1781,7 @@ document.addEventListener('click',async ev=>{
     case 'printweek':{const ws=UI.week,days=weekDays(ws),emps=regEmps(ws),M=money_on();let gT=0,dT=days.map(()=>0);
       const body=`<table><tr><th>No</th><th>Name</th>${days.map(d=>`<th class="n">${DOW[dow(d)]}<br>${fmtD(d)}${holidayName(d)?'<br><small>PH</small>':''}</th>`).join('')}<th class="n">Total hrs</th>${M?'<th class="n">Rate</th><th class="n">Wages (payroll)</th>':''}</tr>${emps.map(e=>{let w=0;const hs=days.map((d,i)=>{const en=cellEntries(e.id,d),h=en.reduce((a,x)=>a+ +x.h,0);w+=en.reduce((a,x)=>a+x.h*(x.r??e.rate??0),0);dT[i]+=h;const n=S.notes[e.id+'|'+d],lv=leaveOn(e.id,d);return `<td class="n">${h?h2(h):''}${lv&&!h?'<small>'+esc(ltype(lv.t).name.split(' ')[0])+'</small>':''}${n?' <small>'+esc(CODES[n.c]?.l||'')+'</small>':''}</td>`}).join('');const th=days.reduce((a,d)=>a+cellHours(e.id,d),0);gT+=w;return `<tr><td>${e.no??''}</td><td>${esc(e.name)}</td>${hs}<td class="n"><b>${h2(th)}</b></td>${M?`<td class="n">${money(e.rate)}</td><td class="n"><b>${money(w)}</b></td>`:''}</tr>`}).join('')}<tr class="tot"><td colspan="2">Total</td>${dT.map(h=>`<td class="n">${h?h2(h):''}</td>`).join('')}<td class="n">${h2(dT.reduce((a,b)=>a+b,0))}</td>${M?`<td></td><td class="n">${money(gT)}</td>`:''}</tr></table>`;
       doPrint(prDoc('Aanwesigheid register',`Week ${weekNo(ws)}: ${fmtDL(ws)} – ${fmtDL(days[6])}`,body));break}
-    case 'regsort':try{localStorage.setItem('dagregister.regSort',v)}catch(e){}render();break;
+    case 'regsort':try{localStorage.setItem('dagregister.regSort2',v)}catch(e){}render();break;
     case 'printrep':printReport(v);break;
     case 'jobf':UI.jobFilter=v;render();break;
     case 'job':jobModal(v);break;

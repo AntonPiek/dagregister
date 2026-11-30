@@ -1138,7 +1138,10 @@ function buildRow(e,key){
   const days7=[];for(let d=a;d<=b;d=addDays(d,1))days7.push(d);
   const myDays=days7.filter(d=>(payTypeAt(e,d)==='monthly')===monthly);
   const curRows=otForDays(e,myDays);let otRows=curRows,otPa='',otPb='';
-  if(monthly){const pym=addMonths(key.slice(1)+'-01',-1).slice(0,7);[otPa,otPb]=payMonthRange(pym);const pd=[];for(let d=otPa;d<=otPb;d=addDays(d,1))if(payTypeAt(e,d)==='monthly')pd.push(d);otRows=otForDays(e,pd);if(e.end&&e.end<=b)otRows=otRows.concat(curRows)}
+  if(monthly){ // overtime worked from the day after last month's pay date up to this month's pay date (later overtime goes to next month)
+    const pym=addMonths(key.slice(1)+'-01',-1).slice(0,7);otPa=addDays(monthPayDate(pym),1);otPb=payDate;if(e.end&&e.end<=b&&e.end>otPb)otPb=e.end;
+    const wk=[];for(let w=weekStart(otPa);w<=otPb;w=addDays(w,7))wk.push(...weekDays(w).filter(d=>payTypeAt(e,d)==='monthly'));
+    otRows=otForDays(e,wk).filter(x=>x.d>=otPa&&x.d<=otPb)}
   curRows.forEach(x=>{hours+=x.h;ordH+=x.ord;if(x.h)days++});otRows.forEach(x=>{otH+=x.ot});
   if(monthly){
     const sal=salaryAt(e,b),wd=workdaysIn(a,b)||1;let from=a,to=b;if(e.start&&e.start>from)from=e.start;if(e.end&&e.end<to)to=e.end;
@@ -1149,7 +1152,7 @@ function buildRow(e,key){
     let unpaid=0;for(const d of days7){const r=leaveOn(e.id,d);if(r&&!ltype(r.t).paid&&d>=from&&d<=to){const n=workdaysBetween(r.from,r.to||r.from)||1;unpaid+=Math.min(1,(+r.days||0)/n)}}
     if(unpaid)add(earn,{code:'3601',desc:`Unpaid leave (${h2(unpaid)} days)`,qty:'',rate:'',amt:-r2(sal/wd*unpaid)});
     let otPay=0;otRows.forEach(x=>{if(x.ot)otPay+=x.ot*(salaryAt(e,x.d)*12/(52*weekStdHours()))*x.mult});
-    if(otH)add(earn,{code:'3607',desc:`Overtime ${fmtD(otPa)} – ${fmtD(otPb)} (paid a month later)`,qty:h2(otH)+' h',rate:'',amt:r2(otPay)});
+    if(otH)add(earn,{code:'3607',desc:`Overtime worked ${fmtD(otPa)} – ${fmtD(otPb)}`,qty:h2(otH)+' h',rate:'',amt:r2(otPay)});
   }else{
     const byR={};let otPay=0;const otBy={};
     otRows.forEach(x=>{if(!x.h)return;const rt=r2(dayRate(e,x.d));byR[rt]=(byR[rt]||0)+x.ord;if(x.ot){const k=rt+'|'+x.mult;otBy[k]=(otBy[k]||0)+x.ot}});
@@ -1265,7 +1268,7 @@ function vPay(app){
    <td>${r.loan.before||r.loan.given||r.repay?`<input type="number" step="10" min="0" style="width:90px" data-repay="${r.e.id}|${key}" value="${r.loan.explicit?r.repay:''}" placeholder="${r.repay.toFixed(2)}" title="Amount to deduct for loans / advances this period">`:''}</td>
    <td class="num"><b>${money(r.net)}</b></td><td style="white-space:nowrap"><button class="btn sm" data-act="payitems" data-v="${r.e.id}" title="Bonus, allowances, deductions…">+ Item${r.items.length?' ('+r.items.length+')':''}</button> <button class="btn sm" data-act="print1" data-v="${r.e.id}">🖨</button></td></tr>`}).join('')||`<tr><td colspan=11 class="empty">${W?'No hourly paid people with hours in this week.':'No monthly salaried people – set Pay type to “Monthly salary” under People.'}</td></tr>`}
   </tbody></table></div>
-  <div class="muted sec" style="font-size:12px;line-height:1.6">Overtime: ${SS().otBasis==='weekly'?`only hours above ${SS().otWeekly} per Fri–Thu pay week (weekends included) at ×${SS().otRate}`:`hours above the standard day at ×${SS().otRate}, Sundays/public holidays ×${SS().otSunRate}`}. Salaried staff get their overtime on the next month's payslip. Change a day's overtime in the register (⋯ on the day). “Deduct now” is filled in automatically (advances given this period plus loan instalments) – type a different amount to override. Use <b>+ Item</b> for bonuses, leave payouts, allowances, commission, pension or medical aid.</div>`;
+  <div class="muted sec" style="font-size:12px;line-height:1.6">Overtime: ${SS().otBasis==='weekly'?`only hours above ${SS().otWeekly} per Fri–Thu pay week (weekends included) at ×${SS().otRate}`:`hours above the standard day at ×${SS().otRate}, Sundays/public holidays ×${SS().otSunRate}`}. Salaried staff: overtime up to the pay date is on that month's payslip; overtime worked after the pay date goes on the next month's payslip. Change a day's overtime in the register (⋯ on the day). “Deduct now” is filled in automatically (advances given this period plus loan instalments) – type a different amount to override. Use <b>+ Item</b> for bonuses, leave payouts, allowances, commission, pension or medical aid.</div>`;
 }
 function payItemsModal(eid){
   const e=emp(eid),W=UI.payMode!=='M',key=W?'W'+UI.payWeek:'M'+UI.payMonth,r=rowCached(e,key);

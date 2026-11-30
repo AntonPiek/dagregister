@@ -1065,12 +1065,13 @@ function sarsDefaults(){
   const a=String(S.settings.address||'').split('\n'),m=(a[0]||'').match(/^(\S*\d\S*)\s+(.*)$/);
   return{v2:1,start:'2026-11-01',payeRef:'',sdlRef:'',uifRef:'',trading:S.settings.company||'',sic7:'',contactFirst:'',contactSurname:'',contactPos:'',tel:'',cell:'',email:'',
     addrNo:m?m[1]:'',addrStreet:m?m[2]:(a[0]||''),addrSuburb:'',addrCity:a[1]||'',addrCode:(a[2]||'').trim(),sdl:true,tables:{'2027':taxTable2027()},payments:{},
-    certFrom:'start',monthPayDay:'lastthu',otRate:1.5,otSunRate:2,otBasis:'daily',otWeekly:45,otThreshold:261748.43,loanCutover:'2026-11-01'}
+    certFrom:'start',monthPayDay:'25wk',v3:1,v4:1,otRate:1.5,otSunRate:2,otBasis:'daily',otWeekly:45,otThreshold:261748.43,loanCutover:'2026-11-01'}
 }
 function SS(){
   if(!S.settings.sars)S.settings.sars=sarsDefaults();const s=S.settings.sars,d=sarsDefaults();
   if(!s.v2){if(!s.start||s.start==='2026-10-01')s.start='2026-11-01';s.v2=1}
   if(!s.v3){if(!s.monthPayDay||s.monthPayDay==='last')s.monthPayDay='lastthu';s.v3=1}
+  if(!s.v4){s.monthPayDay='25wk';s.v4=1}
   for(const k of ['tables','payments','certFrom','monthPayDay','otRate','otSunRate','otBasis','otWeekly','otThreshold','loanCutover'])if(s[k]==null)s[k]=d[k];
   for(const k in s.tables){const T=s.tables[k];for(const f of ['med1','med2','medAdd','retireCapPct','retireCapYear'])if(T[f]==null)T[f]=taxTable2027()[f]}
   return s}
@@ -1110,10 +1111,14 @@ function weekOT(e,days){ // applies weekly basis if selected
 }
 const dayRate=(e,d)=>{const en=cellEntries(e.id,d),h=en.reduce((a,x)=>a+ +x.h,0);return h?en.reduce((a,x)=>a+x.h*(x.r??e.rate),0)/h:e.rate};
 /* pay periods */
+function payHist(e){if(e.payHist&&e.payHist.length)return e.payHist;if(isMonthly(e)&&e.payFrom)return[{from:'0000-01-01',type:'hourly',rate:e.rate},{from:e.payFrom,type:'monthly',salary:+e.salary||0}];return[{from:'0000-01-01',type:e.payType||'hourly',salary:+e.salary||0,rate:e.rate}]}
+function payAt(e,d){const h=payHist(e);let r=h[0];for(const x of h)if(x.from<=d)r=x;return r}
+const payTypeAt=(e,d)=>payAt(e,d).type||'hourly';
+const salaryAt=(e,d)=>+(payAt(e,d).salary??e.salary)||0;
 function lastThu(ym){let d=monthEnd(ym);while(dow(d)!==4)d=addDays(d,-1);return d}
 function payMonthRange(ym){return[addDays(lastThu(addMonths(ym+'-01',-1).slice(0,7)),1),lastThu(ym)]} // Fri after last Thu of previous month → last Thu of this month
 function payMonthOf(d){const ym=d.slice(0,7);return d>lastThu(ym)?addMonths(ym+'-01',1).slice(0,7):ym}
-function monthPayDate(ym){const s=SS(),last=monthEnd(ym);if(!s.monthPayDay||s.monthPayDay==='lastthu')return lastThu(ym);if(s.monthPayDay==='last'||!+s.monthPayDay)return last;const d=ym+'-'+pad(Math.min(+s.monthPayDay,+last.slice(8)));return d}
+function monthPayDate(ym){const s=SS(),last=monthEnd(ym);if(!s.monthPayDay||s.monthPayDay==='25wk'){let d=ym+'-25';while(dow(d)===0||dow(d)===6||holidayName(d))d=addDays(d,-1);return d}if(s.monthPayDay==='lastthu')return lastThu(ym);if(s.monthPayDay==='last'||!+s.monthPayDay)return last;const d=ym+'-'+pad(Math.min(+s.monthPayDay,+last.slice(8)));return d}
 function monthEnd(ym){return toISO(new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5,7),0)))}
 function workdaysIn(a,b){let n=0;for(let d=a;d<=b;d=addDays(d,1))if(isWorkday(d))n++;return n}
 function periodItems(e,key){return (S.items||[]).filter(i=>i.e===e.id&&i.p===key)}
@@ -1124,15 +1129,18 @@ function buildRow(e,key){
   const earn=[],ded=[],er=[],add=(arr,o)=>{if(Math.abs(o.amt)>0.004)arr.push(o)};
   let hours=0,ordH=0,otH=0,days=0;
   const days7=[];for(let d=a;d<=b;d=addDays(d,1))days7.push(d);
-  const otRows=monthly?days7.map(d=>({d,...dayOT(e,d)})):weekOT(e,days7);
+  const myDays=days7.filter(d=>(payTypeAt(e,d)==='monthly')===monthly);
+  const otRows=monthly?myDays.map(d=>({d,...dayOT(e,d)})):weekOT(e,myDays);
   otRows.forEach(x=>{hours+=x.h;ordH+=x.ord;otH+=x.ot;if(x.h)days++});
   if(monthly){
-    const sal=+e.salary||0,wd=workdaysIn(a,b)||1;let from=a,to=b;if(e.start&&e.start>from)from=e.start;if(e.end&&e.end<to)to=e.end;
-    const emp_wd=from<=to?workdaysIn(from,to):0,part=emp_wd<wd;
-    add(earn,{code:'3601',desc:part?`Salary (${emp_wd}/${wd} working days)`:'Monthly salary',qty:'',rate:'',amt:r2(sal*emp_wd/wd)});
+    const sal=salaryAt(e,b),wd=workdaysIn(a,b)||1;let from=a,to=b;if(e.start&&e.start>from)from=e.start;if(e.end&&e.end<to)to=e.end;
+    const emp_wd=myDays.filter(d=>d>=from&&d<=to&&isWorkday(d)).length,part=emp_wd<wd;if(myDays.length)from=myDays[0]>from?myDays[0]:from;
+    {const seg={};myDays.filter(d=>d>=from&&d<=to&&isWorkday(d)).forEach(d=>{const sv=salaryAt(e,d);seg[sv]=(seg[sv]||0)+1});const ks=Object.keys(seg);
+     if(ks.length<=1)add(earn,{code:'3601',desc:part?`Salary (${emp_wd}/${wd} working days)`:'Monthly salary',qty:'',rate:'',amt:r2((+ks[0]||sal)*emp_wd/wd)});
+     else ks.forEach(sv=>add(earn,{code:'3601',desc:`Salary ${money(+sv)} (${seg[sv]}/${wd} working days)`,qty:'',rate:'',amt:r2(+sv*seg[sv]/wd)}));}
     let unpaid=0;for(const d of days7){const r=leaveOn(e.id,d);if(r&&!ltype(r.t).paid&&d>=from&&d<=to){const n=workdaysBetween(r.from,r.to||r.from)||1;unpaid+=Math.min(1,(+r.days||0)/n)}}
     if(unpaid)add(earn,{code:'3601',desc:`Unpaid leave (${h2(unpaid)} days)`,qty:'',rate:'',amt:-r2(sal/wd*unpaid)});
-    const hr=monthlyHourly(e);let otPay=0;otRows.forEach(x=>{otPay+=x.ot*hr*x.mult});
+    const hr=r2(sal*12/(52*weekStdHours()));let otPay=0;otRows.forEach(x=>{otPay+=x.ot*hr*x.mult});
     if(otH)add(earn,{code:'3607',desc:'Overtime',qty:h2(otH)+' h',rate:'',amt:r2(otPay)});
   }else{
     const byR={};let otPay=0;const otBy={};
@@ -1142,7 +1150,7 @@ function buildRow(e,key){
     leavePay(e,a,b).forEach(x=>add(earn,{code:'3601',desc:x.label+' (paid leave)',qty:h2(x.h)+' h',rate:x.rate,amt:r2(x.h*x.rate)}));
   }
   // recurring + once-off items
-  const items=[...((etax(e).rec)||[]).filter(i=>+i.amt&&(!i.from||payDate>=i.from)&&monthly===isMonthly(e)).map(i=>({...i,rec:1})),...periodItems(e,key)];
+  const items=[...((etax(e).rec)||[]).filter(i=>+i.amt&&(!i.from||payDate>=i.from)&&monthly===(payTypeAt(e,b)==='monthly')).map(i=>({...i,rec:1})),...periodItems(e,key)];
   const legacy=(S.deds||{})[e.id+'|'+(monthly?key:key.slice(1))];if(legacy&&+legacy.amt)items.push({code:'OTH',amt:+legacy.amt,desc:legacy.label||'Deduction',legacy:1});
   for(const it of items){const c=it.code==='3605L'?'3605':it.code,amt=r2(+it.amt||0);
     if(INC[c])add(earn,{code:c,desc:it.desc||itemLabel(it.code),qty:'',rate:'',amt,id:it.id,rec:it.rec});
@@ -1210,8 +1218,8 @@ function loanFor(e,key,a,b,payDate,preNet){
 const PR_CACHE=new Map();
 function rowCached(e,key){const k=e.id+'|'+key;if(!PR_CACHE.has(k))PR_CACHE.set(k,buildRow(e,key));return PR_CACHE.get(k)}
 const _prClear=PR_CACHE.clear.bind(PR_CACHE);PR_CACHE.clear=()=>{_prClear();LOAN_CACHE.clear()};
-function weekRows(ws){const we=addDays(ws,6);return empsForRange(ws,we).filter(e=>!isMonthly(e)||(e.payFrom&&we<e.payFrom)).map(e=>rowCached(e,'W'+ws)).filter(r=>r.hours>0||r.gross>0||r.repay>0||r.loan.given>0)}
-function monthRows(ym){const[a,b]=payMonthRange(ym);return S.emps.filter(e=>isMonthly(e)&&(!e.payFrom||monthPayDate(ym)>=e.payFrom)&&(!e.start||e.start<=b)&&(!e.end||e.end>=a)&&(e.active||S.entries.some(x=>x.e===e.id&&x.d>=a&&x.d<=b)||(e.end&&e.end>=a))).map(e=>rowCached(e,'M'+ym)).filter(r=>r.gross>0||r.repay>0)}
+function weekRows(ws){const we=addDays(ws,6);return empsForRange(ws,we).filter(e=>weekDays(ws).some(d=>payTypeAt(e,d)!=='monthly')).map(e=>rowCached(e,'W'+ws)).filter(r=>r.hours>0||r.gross>0||r.repay>0||r.loan.given>0)}
+function monthRows(ym){const[a,b]=payMonthRange(ym);return S.emps.filter(e=>(payTypeAt(e,a)==='monthly'||payTypeAt(e,b)==='monthly')&&(!e.start||e.start<=b)&&(!e.end||e.end>=a)&&(e.active||S.entries.some(x=>x.e===e.id&&x.d>=a&&x.d<=b)||(e.end&&e.end>=a))).map(e=>rowCached(e,'M'+ym)).filter(r=>r.gross>0||r.repay>0)}
 function payRows(ws){return weekRows(ws)} // compatibility
 function payWeeksIn(a,b){const out=[];let ws=weekStart(a);if(addDays(ws,6)<a)ws=addDays(ws,7);for(;addDays(ws,6)<=b;ws=addDays(ws,7))out.push(ws);return out}
 function rowsByPayDate(a,b){
@@ -1458,7 +1466,7 @@ function sarsSetup(el){
    <label class="row" style="margin-top:12px"><input type="checkbox" data-sars="sdl" ${s.sdl?'checked':''}> Pay SDL (1% – annual payroll above R500 000)</label></div>
    <div class="panel"><h2>Contact person &amp; address</h2><div class="grid2">${f('contactFirst','First name')}${f('contactSurname','Surname')}${f('contactPos','Position','Owner')}${f('tel','Business phone')}${f('cell','Cell')}${f('email','E-mail')}${f('addrNo','Street no')}${f('addrStreet','Street')}${f('addrSuburb','Suburb')}${f('addrCity','Town / city')}${f('addrCode','Postal code','4 digits')}</div></div>
    <div class="panel"><h2>Pay periods &amp; overtime</h2><div class="grid2">
-    <label class="f">Monthly pay day<select data-sars="monthPayDay">${['lastthu','last','15','20','25','26','28'].map(v=>`<option value="${v}" ${String(s.monthPayDay)===v?'selected':''}>${v==='lastthu'?'Last Thursday (end of payroll month)':v==='last'?'Last day of month':v+'th'}</option>`).join('')}</select></label>
+    <label class="f">Monthly pay day<select data-sars="monthPayDay">${['25wk','lastthu','last','15','20','25','26','28'].map(v=>`<option value="${v}" ${String(s.monthPayDay)===v?'selected':''}>${v==='25wk'?'25th (Friday before if weekend / public holiday)':v==='lastthu'?'Last Thursday (end of payroll month)':v==='last'?'Last day of month':v+'th'}</option>`).join('')}</select></label>
     <label class="f">Overtime worked out<select data-sars="otBasis"><option value="daily" ${s.otBasis==='daily'?'selected':''}>Per day – above standard day hours</option><option value="weekly" ${s.otBasis==='weekly'?'selected':''}>Per week – above weekly limit</option></select></label>
     <label class="f">Overtime rate (weekdays / Saturday)<input type="number" step="0.05" data-sars="otRate" value="${s.otRate}"></label><label class="f">Sunday / public holiday rate<input type="number" step="0.05" data-sars="otSunRate" value="${s.otSunRate}"></label>
     <label class="f">Weekly limit (weekly basis)<input type="number" step="0.5" data-sars="otWeekly" value="${s.otWeekly}"></label><label class="f">Salaried overtime only below (R / year)<input type="number" step="0.01" data-sars="otThreshold" value="${s.otThreshold}"></label>
@@ -1489,10 +1497,38 @@ function print501(){const ty=UI.sarsTY,p=UI.sarsPeriod||'annual',D=emp501Data(ty
   <h3>Monthly declarations</h3><table><tr><th>Month</th><th class="n">PAYE</th><th class="n">SDL</th><th class="n">UIF</th><th class="n">Total</th><th class="n">Paid</th><th>Date</th><th>PRN</th></tr>${D.m.map(x=>{const q=SS().payments[x.ym]||{};return `<tr><td>${ymLabel(x.ym)}</td><td class="n">${money(x.paye)}</td><td class="n">${money(x.sdl)}</td><td class="n">${money(x.uif)}</td><td class="n">${money(x.total)}</td><td class="n">${q.amt?money(+q.amt):''}</td><td>${q.date||''}</td><td>${esc(q.prn||'')}</td></tr>`}).join('')}</table>
   <h3>Certificates</h3><table><tr><th>Certificate no</th><th>Type</th><th>Employee</th><th class="n">Gross</th><th class="n">PAYE</th><th class="n">UIF</th><th class="n">SDL</th></tr>${D.cs.map(c=>`<tr><td>${c.no}</td><td>${c.type}</td><td>${esc(c.e.name)}</td><td class="n">${money(c.gross)}</td><td class="n">${money(c.paye)}</td><td class="n">${money(c.uif)}</td><td class="n">${money(c.sdl)}</td></tr>`).join('')}<tr class="tot"><td colspan=3>Total (${D.cs.length})</td><td class="n">${money(D.cert.gross)}</td><td class="n">${money(D.cert.paye)}</td><td class="n">${money(D.cert.uif)}</td><td class="n">${money(D.cert.sdl)}</td></tr></table>`))}
 /* employee form: pay type + SARS section */
-function payTypeFields(e){return `<div class="grid3" style="margin-top:12px"><label class="f">Pay type<select id="ppt"><option value="hourly" ${!isMonthly(e)?'selected':''}>Hourly paid (weekly payroll)</option><option value="monthly" ${isMonthly(e)?'selected':''}>Monthly salary (monthly payroll)</option></select></label>
-  <label class="f">Monthly salary (${esc(S.settings.cur)})<input type="number" step="0.01" id="psal" value="${e.salary||''}" placeholder="only for monthly salary"></label>
-  <label class="f">Pay type from<input type="date" id="ppf" value="${e.payFrom||''}" title="Date this pay type started – earlier periods stay on the old pay type"></label></div>
-  <label class="row" style="margin-top:8px"><input type="checkbox" id="pot" ${otOn(e)?'checked':''}> Overtime paid (×${SS().otRate} weekdays/Saturday, ×${SS().otSunRate} Sundays/public holidays)</label>`}
+function payTypeFields(e){
+  const isNew=!e.id||!S.emps.some(x=>x.id===e.id),h=payHist(e);
+  const hist=h.filter(x=>x.from>'0000').map(x=>`${fmtD(x.from)} ${x.from.slice(0,4)}: ${x.type==='monthly'?'monthly salary '+money(+x.salary||0):'hourly '+money(+x.rate||0)+'/h'}`).join(' · ');
+  return isNew?`<div class="grid3" style="margin-top:12px"><label class="f">Pay type<select id="ppt"><option value="hourly">Hourly paid (weekly, paid Thursday)</option><option value="monthly">Monthly salary (paid on the 25th)</option></select></label>
+   <label class="f">Monthly salary (${esc(S.settings.cur)})<input type="number" step="0.01" id="psal" placeholder="only for monthly salary"></label><span></span></div>
+   <label class="row" style="margin-top:8px"><input type="checkbox" id="pot" checked> Overtime paid (×${SS().otRate} weekdays/Saturday, ×${SS().otSunRate} Sundays/public holidays)</label>`
+  :`<div class="panel" style="margin-top:12px;padding:12px"><div class="row"><div><b>${isMonthly(e)?'Monthly salary '+money(+e.salary||0):'Hourly paid '+money(e.rate)+'/h'}</b> <span class="muted" style="font-size:12px">${isMonthly(e)?'· monthly payroll, paid '+(SS().monthPayDay==='25wk'?'on the 25th':'monthly'):'· weekly payroll, paid Thursday'}</span>${hist?`<div class="muted" style="font-size:12px;margin-top:4px">Pay history: ${hist}</div>`:''}</div><span class="sp"></span><button class="btn sm" data-act="paychange" data-v="${e.id}">⇄ Change pay type / salary</button></div></div>
+   <label class="row" style="margin-top:8px"><input type="checkbox" id="pot" ${otOn(e)?'checked':''}> Overtime paid (×${SS().otRate} weekdays/Saturday, ×${SS().otSunRate} Sundays/public holidays)</label>`}
+function payChangeModal(eid){
+  const e=emp(eid),cur=isMonthly(e)?'monthly':'hourly',next=cur==='monthly'?'hourly':'monthly',t0=todayISO();
+  const nm_=payMonthOf(t0),nextMonth=addMonths(nm_+'-01',1).slice(0,7);
+  const opts=[['month',payMonthRange(nextMonth)[0],`Start of next payroll month – ${MON[+nextMonth.slice(5,7)-1]} (Fri ${fmtD(payMonthRange(nextMonth)[0])})`],['thismonth',payMonthRange(nm_)[0],`Start of this payroll month – ${MON[+nm_.slice(5,7)-1]} (Fri ${fmtD(payMonthRange(nm_)[0])})`],['week',addDays(weekStart(t0),7),`Start of next pay week (Fri ${fmtD(addDays(weekStart(t0),7))})`],['custom','','Other date (moved to the Friday that starts that pay week)']];
+  modal(`<div class="mhead">${avatar(e)}<div><h2>Change pay – ${esc(e.name)}</h2><div class="muted">Now: ${cur==='monthly'?'monthly salary '+money(+e.salary||0):'hourly '+money(e.rate)+'/h'}</div></div><button class="x" data-act="close">×</button></div>
+  <div class="grid2"><label class="f">New pay type<select id="pcT"><option value="${next}">${next==='monthly'?'Monthly salary (paid on the 25th)':'Hourly paid (weekly, paid Thursday)'}</option><option value="${cur}">Stay ${cur==='monthly'?'monthly – change salary':'hourly – change rate'}</option></select></label>
+  <label class="f" id="pcAmtL">${next==='monthly'?'Monthly salary':'Hourly rate'} (${esc(S.settings.cur)})<input type="number" step="0.01" id="pcA" value="${next==='monthly'?(e.salary||''):(e.rate||'')}"></label></div>
+  <label class="f" style="margin-top:12px">Effective from<select id="pcW">${opts.map(o=>`<option value="${o[0]}" data-d="${o[1]}">${esc(o[2])}</option>`).join('')}</select></label>
+  <label class="f" style="margin-top:8px;display:none" id="pcCL">Date<input type="date" id="pcC" value="${t0}"></label>
+  <div class="banner" id="pcSum" style="margin-top:12px"></div>
+  <div class="row" style="margin-top:16px"><span class="sp"></span><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="savepaychange" data-v="${eid}">Apply change</button></div>`,m=>{m._e=e;updPayChange(m)});
+}
+function payChangeFrom(m){const w=m.querySelector('#pcW'),o=w.selectedOptions[0];return w.value==='custom'?weekStart(m.querySelector('#pcC').value||todayISO()):o.dataset.d}
+function updPayChange(m){
+  const e=m._e,type=m.querySelector('#pcT').value,from=payChangeFrom(m),amt=+m.querySelector('#pcA').value||0;
+  m.querySelector('#pcAmtL').firstChild.textContent=(type==='monthly'?'Monthly salary':'Hourly rate')+` (${S.settings.cur})`;
+  m.querySelector('#pcCL').style.display=m.querySelector('#pcW').value==='custom'?'':'none';
+  const prevWeekEnd=addDays(from,-1),pm=payMonthOf(from),[ma,mb]=payMonthRange(pm),wd=workdaysIn(ma,mb)||1,wdFrom=workdaysIn(from,mb);
+  let s=`Change applies from <b>${fmtDL(from)}</b>.<br>`;
+  if(type==='monthly'&&!isMonthly(e))s+=`Last weekly payslip: week ending <b>Thu ${fmtD(prevWeekEnd)}</b>. First monthly payslip: <b>${MON[+pm.slice(5,7)-1]} ${pm.slice(0,4)}</b> (paid ${fmtDL(monthPayDate(pm))})${from>ma?` – pro-rata ${wdFrom}/${wd} working days = ${money(r2(amt*wdFrom/wd))}`:''}.`;
+  else if(type==='hourly'&&isMonthly(e))s+=`Last monthly payslip covers up to <b>Thu ${fmtD(prevWeekEnd)}</b>${from>ma&&from<=mb?` (pro-rata in ${MON[+pm.slice(5,7)-1]})`:''}. Weekly payslips start with the week of ${fmtD(from)} (paid Thu ${fmtD(addDays(from,6))}).`;
+  else s+=type==='monthly'?`New salary ${money(amt)} from the ${MON[+pm.slice(5,7)-1]} payroll${from>ma?' (that month is split pro-rata between old and new salary)':''}.`:`New rate ${money(amt)}/h for hours from ${fmtD(from)}.`;
+  m.querySelector('#pcSum').innerHTML=s;
+}
 function sarsEmpFields(e){const x=etax(e),ty=taxYearOf(todayISO()),o=(x.ytd||{})[ty]||{};
   const f=(k,l,ph='')=>`<label class="f">${l}<input type="text" data-tx="${k}" value="${esc(x[k]||'')}" placeholder="${ph}"></label>`;
   const id=String(x.id||'').replace(/\D/g,''),rec=x.rec||[];
@@ -1663,9 +1699,9 @@ document.addEventListener('click',async ev=>{
     case 'emp':empModal(v);break;
     case 'newemp':empModal('');break;
     case 'saveemp':{const m=t.closest('.modal'),g=s=>m.querySelector(s).value.trim();
-      const d={no:+g('#pno')||null,name:g('#pn')||'New person',nick:g('#pk'),role:g('#pr'),type:g('#pt'),rate:+g('#prt')||0,start:g('#ps'),end:g('#pe'),color:g('#pc'),endNote:g('#pnote'),active:m.querySelector('#pa').checked,tax:readSarsEmpFields(m,v?emp(v):{}),payType:g('#ppt'),salary:+g('#psal')||0,payFrom:g('#ppf')};
-      {const old=v?emp(v):null;if(old&&(old.payType||'hourly')!==d.payType&&!d.payFrom)d.payFrom=todayISO().slice(0,8)+'01';}
-      if(d.payType==='monthly'){if(!d.salary)return toast('Enter the monthly salary');d.rate=r2(d.salary*12/(52*weekStdHours()))}
+      const d={no:+g('#pno')||null,name:g('#pn')||'New person',nick:g('#pk'),role:g('#pr'),type:g('#pt'),rate:+g('#prt')||0,start:g('#ps'),end:g('#pe'),color:g('#pc'),endNote:g('#pnote'),active:m.querySelector('#pa').checked,tax:readSarsEmpFields(m,v?emp(v):{}),...(v?{}:{payType:g('#ppt'),salary:+g('#psal')||0})};
+      if(!v&&d.payType==='monthly'){if(!d.salary)return toast('Enter the monthly salary');d.rate=r2(d.salary*12/(52*weekStdHours()))}
+      if(v&&isMonthly(emp(v)))delete d.rate;
       if(v)Object.assign(emp(v),d);else S.emps.push({id:'e'+uid(),...d});save();closeModal();render();break}
     case 'delemp':if(confirm('Delete this person?')){S.emps=S.emps.filter(e=>e.id!==v);save();closeModal();render()}break;
     case 'range':UI.range=v;render();break;
@@ -1673,6 +1709,14 @@ document.addEventListener('click',async ev=>{
     case 'csvall':dl('time-entries-all.csv',entriesCSV());break;
     case 'pw':if(UI.payMode==='M')UI.payMonth=v==='0'?payMonthOf(todayISO()):addMonths(UI.payMonth+'-01',+v).slice(0,7);else UI.payWeek=v==='0'?weekStart(todayISO()):addDays(UI.payWeek,7*+v);render();break;
     case 'paymode':UI.payMode=v;render();break;
+    case 'paychange':payChangeModal(v);break;
+    case 'savepaychange':{const m=t.closest('.modal'),e=emp(v),type=m.querySelector('#pcT').value,amt=+m.querySelector('#pcA').value||0,from=payChangeFrom(m);
+      if(!amt)return toast('Enter the amount');
+      const h=JSON.parse(JSON.stringify(payHist(e))).filter(x=>x.from<from);
+      h.push(type==='monthly'?{from,type,salary:amt}:{from,type,rate:amt});e.payHist=h;
+      const now=payAt(e,todayISO());e.payType=now.type;e.payFrom=from;if(now.type==='monthly'){e.salary=+now.salary;e.rate=r2(e.salary*12/(52*weekStdHours()))}else{if(now.rate)e.rate=+now.rate}
+      if(type==='monthly'&&from>todayISO()){e.salary=amt}
+      save();closeModal();render();toast('Pay change saved from '+fmtD(from));break}
     case 'payitems':payItemsModal(v);break;
     case 'additem':{const m=t.closest('.modal'),amt=parseFloat(m.querySelector('#ita').value);if(!amt)return toast('Enter an amount');const key=UI.payMode==='M'?'M'+UI.payMonth:'W'+UI.payWeek;S.items.push({id:uid(),e:v,p:key,code:m.querySelector('#itc').value,amt,desc:m.querySelector('#itd').value.trim()});save();payItemsModal(v);render();break}
     case 'delitem':S.items=S.items.filter(i=>i.id!==v);save();payItemsModal(t.dataset.e);render();break;
@@ -1709,6 +1753,7 @@ document.addEventListener('input',ev=>{
 });
 document.addEventListener('change',ev=>{
   const t=ev.target;
+  if(['pcT','pcW','pcC','pcA'].includes(t.id)){updPayChange(t.closest('.modal'))}
   if(t.dataset.repay){const k=t.dataset.repay;if(t.value==='')delete S.repay[k];else S.repay[k]=+t.value;save();render();return}
   if(t.dataset.act==='codesfrom'){UI.codesFrom=t.value;render();return}
   if(t.dataset.act==='codesto'){UI.codesTo=t.value;render();return}

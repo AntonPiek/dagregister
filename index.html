@@ -1076,7 +1076,7 @@ function sarsDefaults(){
   const a=String(S.settings.address||'').split('\n'),m=(a[0]||'').match(/^(\S*\d\S*)\s+(.*)$/);
   return{v2:1,start:'2026-11-01',payeRef:'',sdlRef:'',uifRef:'',trading:S.settings.company||'',sic7:'',contactFirst:'',contactSurname:'',contactPos:'',tel:'',cell:'',email:'',
     addrNo:m?m[1]:'',addrStreet:m?m[2]:(a[0]||''),addrSuburb:'',addrCity:a[1]||'',addrCode:(a[2]||'').trim(),sdl:true,tables:{'2027':taxTable2027()},payments:{},
-    certFrom:'start',monthPayDay:'25wk',v3:1,v4:1,otRate:1.5,otSunRate:2,otBasis:'weekly',otWeekly:45,v5:1,otThreshold:261748.43,loanCutover:'2026-11-01'}
+    certFrom:'start',payeMethod:'month',monthPayDay:'25wk',v3:1,v4:1,otRate:1.5,otSunRate:2,otBasis:'weekly',otWeekly:45,v5:1,otThreshold:261748.43,loanCutover:'2026-11-01'}
 }
 function SS(){
   if(!S.settings.sars)S.settings.sars=sarsDefaults();const s=S.settings.sars,d=sarsDefaults();
@@ -1084,7 +1084,7 @@ function SS(){
   if(!s.v3){if(!s.monthPayDay||s.monthPayDay==='last')s.monthPayDay='lastthu';s.v3=1}
   if(!s.v4){s.monthPayDay='25wk';s.v4=1}
   if(!s.v5){s.otBasis='weekly';s.otWeekly=45;s.v5=1}
-  for(const k of ['tables','payments','certFrom','monthPayDay','otRate','otSunRate','otBasis','otWeekly','otThreshold','loanCutover'])if(s[k]==null)s[k]=d[k];
+  for(const k of ['tables','payments','certFrom','payeMethod','monthPayDay','otRate','otSunRate','otBasis','otWeekly','otThreshold','loanCutover'])if(s[k]==null)s[k]=d[k];
   for(const k in s.tables){const T=s.tables[k];for(const f of ['med1','med2','medAdd','retireCapPct','retireCapYear'])if(T[f]==null)T[f]=taxTable2027()[f]}
   return s}
 const taxYearOf=d=>+d.slice(5,7)>=3?+d.slice(0,4)+1:+d.slice(0,4);
@@ -1191,17 +1191,31 @@ function buildRow(e,key){
   const retire=ded.filter(x=>['4001','4003','4006'].includes(x.code)).reduce((a,x)=>a+x.amt,0)+er.filter(x=>x.code==='4472').reduce((a,x)=>a+x.amt,0);
   const tOn=taxOn(e)&&payDate>=taxStart(e)&&payDate>=s.start,uOn=uifOn(e)&&payDate>=uifStart(e)&&payDate>=s.start;
   let paye=0,medCredit=0;
-  if(tOn&&(reg+irr)>0){ // cumulative (year-to-date) method: tax on average pay for the tax year so far, less PAYE already deducted
-    const age=ageAt(e,tyEnd(ty)),o=((etax(e).ytd)||{})[ty]||{};
-    let pReg=+o.gross||0,pIrr=0,pRet=0,pPaye=+o.paye||0;
-    for(const k of prevKeysTY(e,key,ty)){const pr=rowCached(e,k);if(pr.tOn){pReg+=pr._reg;pIrr+=pr._irr;pRet+=pr._ret;pPaye+=pr.paye}}
-    const n=periodsElapsed(e,monthly,ty,payDate,P,!!+o.gross);
-    const regY=pReg+reg,irrY=pIrr+irr,retY=pRet+retire,annReg0=regY/n*P;
-    const dedYr=Math.min(retY/n*P,(+T.retireCapPct||27.5)/100*(annReg0+irrY),+T.retireCapYear||350000);
-    const annReg=Math.max(0,annReg0-dedYr);let taxY=annualTax(annReg,T,age)*n/P;
-    const mem=+etax(e).medMembers||0;if(mem&&(ded.some(x=>x.code==='4005')||er.some(x=>x.code==='4474'))){medCredit=r2(((+T.med1||0)+(mem>=2?(+T.med2||0):0)+Math.max(0,mem-2)*(+T.medAdd||0))*12/P);taxY-=medCredit*n}
-    const irrTax=irrY>0?annualTax(annReg+irrY,T,age)-annualTax(annReg,T,age):0;
-    paye=r2(Math.max(0,Math.max(0,taxY)+Math.max(0,irrTax)-pPaye));
+  if(tOn&&(reg+irr)>0){
+    const age=ageAt(e,tyEnd(ty)),meth=s.payeMethod||'month';
+    const mem=+etax(e).medMembers||0,medOn=mem&&(ded.some(x=>x.code==='4005')||er.some(x=>x.code==='4474')),medMonth=medOn?((+T.med1||0)+(mem>=2?(+T.med2||0):0)+Math.max(0,mem-2)*(+T.medAdd||0)):0;
+    if(meth==='month'){ // payroll-month method: tax on this payroll month's pay (weekly pays in the month added together) at the monthly rate, less PAYE already deducted this month
+      let pReg=0,pIrr=0,pRet=0,pPaye=0,k=1,Wm=1;
+      if(!monthly){const wk=weekKeysInMonth(payMonthOf(payDate));Wm=Math.max(1,wk.length);k=Math.max(1,wk.indexOf(key)+1);for(const kk of wk)if(kk<key){const pr=rowCached(e,kk);if(pr.tOn){pReg+=pr._reg;pIrr+=pr._irr;pRet+=pr._ret;pPaye+=pr.paye}}}
+      // weekly staff: estimate the month's pay from the weeks so far, tax that month at the monthly rate, and deduct the share for the weeks so far
+      const regM=(pReg+reg)/k*Wm,irrM=pIrr+irr,retM=(pRet+retire)/k*Wm,ann0=regM*12;
+      const dedYr=Math.min(retM*12,(+T.retireCapPct||27.5)/100*(ann0+irrM),+T.retireCapYear||350000),annReg=Math.max(0,ann0-dedYr);
+      let taxM=annualTax(annReg,T,age)/12;if(medOn){medCredit=r2(medMonth*12/P);taxM-=medMonth}
+      const irrTax=irrM>0?annualTax(annReg+irrM,T,age)-annualTax(annReg,T,age):0;
+      const due=Math.max(0,taxM)*k/Wm+Math.max(0,irrTax);
+      paye=r2(Math.max(-pPaye,due-pPaye)); // a small refund is possible within the same month if earlier weeks were over-taxed
+    }else{ // cumulative (year-to-date) method
+      const o=((etax(e).ytd)||{})[ty]||{};
+      let pReg=+o.gross||0,pIrr=0,pRet=0,pPaye=+o.paye||0;
+      for(const k of prevKeysTY(e,key,ty)){const pr=rowCached(e,k);if(pr.tOn){pReg+=pr._reg;pIrr+=pr._irr;pRet+=pr._ret;pPaye+=pr.paye}}
+      const n=periodsElapsed(e,monthly,ty,payDate,P,!!+o.gross);
+      const regY=pReg+reg,irrY=pIrr+irr,retY=pRet+retire,annReg0=regY/n*P;
+      const dedYr=Math.min(retY/n*P,(+T.retireCapPct||27.5)/100*(annReg0+irrY),+T.retireCapYear||350000);
+      const annReg=Math.max(0,annReg0-dedYr);let taxY=annualTax(annReg,T,age)*n/P;
+      if(medOn){medCredit=r2(medMonth*12/P);taxY-=medCredit*n}
+      const irrTax=irrY>0?annualTax(annReg+irrY,T,age)-annualTax(annReg,T,age):0;
+      paye=r2(Math.max(0,Math.max(0,taxY)+Math.max(0,irrTax)-pPaye));
+    }
   }
   const uifBase=Math.min(sum(x=>INC[x.code].u&&INC[x.code].t!=='reg80')+0.8*sum(x=>INC[x.code].t==='reg80'),(+T.uifCeilingMonth||17712)*12/P);
   let uif=uOn?r2(Math.max(0,uifBase)*(+T.uifRate||1)/100):0;
@@ -1566,6 +1580,7 @@ function sarsSetup(el){
     <label class="f">Overtime rate (weekdays / Saturday)<input type="number" step="0.05" data-sars="otRate" value="${s.otRate}"></label><label class="f">Sunday / public holiday rate<input type="number" step="0.05" data-sars="otSunRate" value="${s.otSunRate}"></label>
     <label class="f">Weekly limit (weekly basis)<input type="number" step="0.5" data-sars="otWeekly" value="${s.otWeekly}"></label><label class="f">Salaried overtime only below (R / year)<input type="number" step="0.01" data-sars="otThreshold" value="${s.otThreshold}"></label>
     <label class="f">Loans: new rules from<input type="date" data-sars="loanCutover" value="${s.loanCutover}"></label>
+    <label class="f">PAYE worked out<select data-sars="payeMethod"><option value="month" ${s.payeMethod!=='cumulative'?'selected':''}>Per payroll month – this month's pay at the monthly rate (weekly pays in the month added together)</option><option value="cumulative" ${s.payeMethod==='cumulative'?'selected':''}>Cumulative – average over the tax year so far (incl. opening figures)</option></select></label>
     <label class="f">IRP5 / IT3(a) include pay from<select data-sars="certFrom"><option value="start" ${s.certFrom!=='year'?'selected':''}>Payroll tax start (${fmtD(s.start)}) + opening figures</option><option value="year" ${s.certFrom==='year'?'selected':''}>Whole tax year (all pay in this app)</option></select></label></div>
     <div class="muted" style="font-size:12px;margin-top:8px">Standard day hours come from Settings (currently ${weekStdHours()} h/week). BCEA: overtime ×1.5, Sundays and public holidays ×2; salaried staff above the BCEA earnings threshold don't get overtime.</div></div>
   </div>
@@ -1573,7 +1588,7 @@ function sarsSetup(el){
   ${T?`<table id="ttab" style="margin-top:8px"><thead><tr><th>Taxable income above (R)</th><th>Base tax (R)</th><th>Rate on the excess (%)</th></tr></thead><tbody>${T.brackets.map((b,i)=>`<tr><td><input type="number" data-br="${i}" data-c="0" value="${b[0]}"></td><td><input type="number" data-br="${i}" data-c="1" value="${b[1]}"></td><td><input type="number" step="0.1" data-br="${i}" data-c="2" value="${b[2]}"></td></tr>`).join('')}</tbody></table>
    <div class="grid3" style="margin-top:12px">${[['primary','Primary rebate'],['secondary','Secondary rebate (65+)'],['tertiary','Tertiary rebate (75+)'],['uifCeilingMonth','UIF ceiling per month'],['uifRate','UIF rate % (each side)'],['sdlRate','SDL rate %'],['med1','Medical credit – main member / month'],['med2','Medical credit – first dependant / month'],['medAdd','Medical credit – each extra / month'],['retireCapPct','Retirement deduction cap %'],['retireCapYear','Retirement deduction cap R/year']].map(([k,l])=>`<label class="f">${l}<input type="number" step="0.01" data-tt="${k}" value="${T[k]}"></label>`).join('')}</div>
    <div class="row" style="margin-top:12px"><button class="btn pri" data-act="savetable" data-v="${ty}">Save tax table</button>${ty===2027?`<button class="btn ghost" data-act="resettable">Reset to official 2026/27 figures</button>`:''}</div>`:`<div class="muted" style="margin-top:8px">No table for this tax year yet – the app uses the latest table it has.</div>`}</div>
-  <div class="panel sec"><h2>How tax is worked out</h2><div class="muted" style="font-size:12px;line-height:1.7">PAYE uses the cumulative (year-to-date) method: the average pay for the tax year so far (including opening figures from the previous payroll) is annualised, taxed on the tables less rebates and pension/provident/RA (27.5% cap) and medical credits, and the PAYE already deducted this year is subtracted. So one week with overtime doesn't trigger PAYE for someone who earns below the threshold over the year. Bonus / leave payout (3605) is taxed separately: tax on (annual regular + bonus) − tax on annual regular. Travel allowance (3701): 80% taxed. Non-taxable allowances (3703, 3709, 3714) are paid without PAYE and shown as 3696. UIF 1% + 1% up to the ceiling (not on commission or non-taxable items); SDL 1% of taxable pay. Not included: ETI, tax directives, severance / retirement lump sums, company car fringe benefits.</div></div>`;
+  <div class="panel sec"><h2>How tax is worked out</h2><div class="muted" style="font-size:12px;line-height:1.7">PAYE per payroll month (default): all pay in the payroll month (for weekly staff the weekly pays so far in that month are added together) is taxed at the monthly rate – annualised × 12 on the tables, less rebates, pension/provident/RA (27.5% cap) and medical credits – and PAYE already deducted earlier in the same month is subtracted. Someone earning above R8 250 in a month pays PAYE; below it, none. The cumulative option averages over the whole tax year instead. Bonus / leave payout (3605) is taxed separately: tax on (annual regular + bonus) − tax on annual regular. Travel allowance (3701): 80% taxed. Non-taxable allowances (3703, 3709, 3714) are paid without PAYE and shown as 3696. UIF 1% + 1% up to the ceiling (not on commission or non-taxable items); SDL 1% of taxable pay. Not included: ETI, tax directives, severance / retirement lump sums, company car fringe benefits.</div></div>`;
 }
 function certHTML(c){const s=SS(),x=etax(c.e);
   const r=(a,b)=>`<tr><th style="width:38%">${a}</th><td>${b??''}</td></tr>`;

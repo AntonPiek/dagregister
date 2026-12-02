@@ -769,12 +769,14 @@ function vPeople(app){
   ${list.map(e=>{const a=attStats(e.id,since,todayISO());return `<tr style="cursor:pointer" data-act="emp" data-v="${e.id}"><td class="mono muted">${e.no??''}</td><td><div class="namecell">${avatar(e)}<div><b>${esc(nm(e))}</b><div class="muted" style="font-size:12px">${esc(e.name)}</div></div></div></td><td>${esc(e.role||'')}</td><td>${esc(e.type||'')}</td><td class="num">${isMonthly(e)?(isOwner()?money(+e.salary||0)+'<small class="muted"> /month</small>':'<span class="muted">monthly salary</span>'):money(e.rate)+'<small class="muted"> /h</small>'}</td><td>${e.start?fmtD(e.start)+' '+e.start.slice(0,4):'—'}</td><td class="num">${h2(a.h)}</td><td class="num">${a.sched?Math.round(a.present/a.sched*100)+'%':'—'}</td><td>${e.active?'<span class="pill p-in">active</span>':`<span class="pill p-out">left ${e.end?fmtD(e.end)+' '+e.end.slice(0,4):''}</span>`}</td></tr>`}).join('')}
   </tbody></table></div>`;
 }
+const fixedDayHours=E=>r2((+E.fixedHours||173.32)*12/52/5); // e.g. 173.32 h/month = 8 h per working day
 function attStats(e,a,b){
   let h=0,present=0,sched=0,absent=0,late=0,wage=0;const E=emp(e);
   for(let d=a;d<=b;d=addDays(d,1)){
     if(E.start&&d<E.start)continue;if(E.end&&d>E.end)break;
-    const hh=cellHours(e,d),n=S.notes[e+'|'+d];
+    const n=S.notes[e+'|'+d];
     const isWork=(+S.settings.std[dow(d)]||0)>0&&!(n&&n.c==='holiday')&&!holidayName(d)&&!leaveOn(e,d);
+    const hh=E.noRegister?(isWork&&!(n&&CODES[n.c]?.off)?fixedDayHours(E):0):cellHours(e,d); // fixed-hours staff: every working day counts as a full day
     if(isWork)sched++;
     if(hh>0){present++;h+=hh;wage+=cellEntries(e,d).reduce((x,y)=>x+y.h*(y.r??E.rate??0),0)}
     if(n&&CODES[n.c]?.off&&n.c!=='holiday'&&n.c!=='rain'&&!leaveOn(e,d))absent++;
@@ -791,7 +793,7 @@ function empModal(id){
     const a=attStats(id,addDays(end,-181),end);
     // heatmap 26 weeks
     const ws0=weekStart(addDays(end,-175));let cells='';
-    for(let w=0;w<26;w++)for(let i=0;i<7;i++){const d=addDays(ws0,w*7+i);const h=cellHours(id,d),n=S.notes[id+'|'+d];
+    for(let w=0;w<26;w++)for(let i=0;i<7;i++){const d=addDays(ws0,w*7+i);const n=S.notes[id+'|'+d],h=e.noRegister?((+S.settings.std[dow(d)]||0)>0&&!holidayName(d)&&!leaveOn(id,d)&&!(n&&CODES[n.c]?.off)&&d<=todayISO()&&(!e.start||d>=e.start)?fixedDayHours(e):0):cellHours(id,d);
       let c='var(--panel2)';if(h>0)c=`color-mix(in srgb,var(--ok) ${Math.min(100,25+h*9)}%,var(--panel2))`;if(n&&CODES[n.c]?.off)c=CODES[n.c].c;if(d>todayISO())c='transparent';
       cells+=`<i style="background:${c}" title="${fmtDL(d)}: ${h?h2(h)+' h':''} ${n?esc(CODES[n.c]?.l+' '+(n.t||'')):''}"></i>`}
     const byJ={};S.entries.filter(x=>x.e===id&&x.d>=addDays(end,-181)).forEach(x=>byJ[x.j]=(byJ[x.j]||0)+ +x.h);

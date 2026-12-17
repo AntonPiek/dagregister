@@ -1375,7 +1375,7 @@ function reviewSlip(eid){
   <div class="grid2" style="align-items:start">
    <div>
     <div class="panel" style="padding:12px;margin-bottom:10px"><b>Payslip details</b>
-     <div class="grid2" style="margin-top:8px"><label class="f">Pay date <span class="muted">(calculated ${fmtD(r.payDate)})</span><input type="date" data-pov="payDate" value="${ov.payDate||''}"></label>
+     <div class="grid2" style="margin-top:8px"><label class="f">Pay date <span class="muted">(calculated ${fmtD(r.payDate)})</span><input type="date" data-pov="payDate" data-def="${r.payDate}" value="${r.paidOn}"></label>
      <label class="f">Note printed on the payslip<input type="text" data-pov="note" value="${esc(ov.note||'')}" placeholder="optional"></label></div>
      <div class="muted" style="font-size:11px;margin-top:4px">The pay date changes the date printed on the payslip and reports. Tax still counts in the same payroll month. Clear the date to use the calculated one.</div></div>
     <div class="panel" style="padding:12px"><b>Hours</b><div class="muted" style="font-size:12px;margin:4px 0 8px">From the week register: ${h2(r.hours)} h${W?` (normal ${h2(r.ordH)} h)`:''}.</div>
@@ -1426,13 +1426,14 @@ function pickModal(){
   <div class="row"><button class="btn icon" data-act="pickym" data-v="-1">←</button><b>${ymLabel(P.ym)}</b> <span class="muted">${fmtD(payMonthRange(P.ym)[0])} – ${fmtD(payMonthRange(P.ym)[1])}</span><button class="btn icon" data-act="pickym" data-v="1">→</button></div>
   <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:10px">${keys.map(k=>{const ws=k.slice(1),n=weekRows(ws).length;return `<label class="pill" style="cursor:pointer;padding:6px 10px"><input type="checkbox" data-pickwk="${k}" ${P.weeks.includes(k)?'checked':''}> Week ${weekNo(ws)} · ${fmtD(ws)}–${fmtD(addDays(ws,6))}${n?'':' <span class="muted">(no pay)</span>'}</label>`}).join('')}</div>
   ${sel.length?`<div class="panel" style="padding:10px 12px;margin-top:10px"><b style="font-size:13px">Pay date per week</b> <span class="muted" style="font-size:12px">– changes the pay date for everyone paid in that week (weekly payslips, the weeks on the monthly payslip and the report). Clear it to use the normal Thursday.</span>
-   <div class="row" style="flex-wrap:wrap;gap:12px;margin-top:8px">${sel.map(k=>{const ws=k.slice(1),def=addDays(ws,6),pds=[...new Set(weekRows(ws).map(r=>r.paidOn))],cur=pds.length===1&&pds[0]!==def?pds[0]:'';
-    return `<label class="f" style="min-width:170px">Week ${weekNo(ws)} <span class="muted">(normal ${fmtD(def)}${pds.length>1?' · differs per person':''})</span><input type="date" data-wkpd="${k}" value="${cur}"></label>`}).join('')}</div></div>`:''}
+   <div class="row" style="flex-wrap:wrap;gap:12px;margin-top:8px">${sel.map(k=>{const ws=k.slice(1),def=addDays(ws,6),pds=[...new Set(weekRows(ws).map(r=>r.paidOn))],cur=pds.length===1?pds[0]:def;
+    return `<label class="f" style="min-width:170px">Week ${weekNo(ws)} <span class="muted">(normal ${fmtD(def)}${pds.length>1?' · differs per person':''})</span><input type="date" data-wkpd="${k}" data-def="${def}" value="${cur}"></label>`}).join('')}</div></div>`:''}
   ${slips?`<table style="margin-top:12px"><thead><tr><th></th><th>No</th><th>Name</th><th class="num">Net (selected weeks)</th><th>Pay date on payslip</th><th>Note on payslip</th><th></th></tr></thead><tbody>
-   ${es.map(e=>{const M=monthSummary(e,P.ym,sel),ov=(e.pov||{})['S'+P.ym]||{};return `<tr><td><input type="checkbox" data-pickemp="${e.id}" ${P.skip.includes(e.id)?'':'checked'}></td><td>${e.no??''}</td><td>${esc(e.name)}</td><td class="num">${M?money(M.net):''}</td>
-    <td><input type="date" data-msov="payDate" data-e="${e.id}" value="${ov.payDate||''}" title="Leave empty to use the last week's pay date${M?' ('+fmtD(M.rows[M.rows.length-1].paidOn)+')':''}"></td><td><input type="text" data-msov="note" data-e="${e.id}" value="${esc(ov.note||'')}" placeholder="optional" style="width:220px"></td>
-    <td><button class="btn sm" data-act="pickprint1" data-v="${e.id}" title="Print this payslip">🖨</button></td></tr>`}).join('')||'<tr><td colspan=7 class="muted">No weekly pay in the selected weeks.</td></tr>'}</tbody></table>
-   <div class="muted" style="font-size:11px;margin-top:4px">Pay date and note are for this monthly payslip only. Leave the date empty to use the pay date of the last week included.</div>`:''}
+   ${es.map(e=>{const M=monthSummary(e,P.ym,sel),ov=(e.pov||{})['S'+P.ym]||{},lastPd=M?M.rows[M.rows.length-1].paidOn:'';return `<tr><td><input type="checkbox" data-pickemp="${e.id}" ${P.skip.includes(e.id)?'':'checked'}></td><td>${e.no??''}</td><td>${esc(e.name)}</td><td class="num">${M?money(M.net):''}</td>
+    <td><input type="date" data-msov="payDate" data-e="${e.id}" data-def="${lastPd}" value="${ov.payDate||lastPd}" title="Defaults to the pay date of the last week included"></td><td><input type="text" data-msov="note" data-e="${e.id}" value="${esc(ov.note||'')}" placeholder="optional" style="width:220px"></td>
+    <td><button class="btn sm" data-act="pickprint1" data-v="${e.id}" title="Print this payslip">🖨</button></td></tr>
+    ${M?`<tr><td></td><td></td><td colspan=5 style="padding-top:0"><div class="row" style="flex-wrap:wrap;gap:10px;font-size:12px"><span class="muted">Pay date per week on this payslip:</span>${M.rows.map(r=>`<label class="row" style="gap:4px">Wk ${weekNo(r.a)}<input type="date" data-pwpd="${e.id}|W${r.a}" data-def="${r.payDate}" value="${r.paidOn}" style="padding:2px 6px"></label>`).join('')}</div></td></tr>`:''}`}).join('')||'<tr><td colspan=7 class="muted">No weekly pay in the selected weeks.</td></tr>'}</tbody></table>
+   <div class="muted" style="font-size:11px;margin-top:4px">Pay date and note are for this monthly payslip only. The monthly pay date starts as the last week's pay date. Week pay dates start as the normal Thursday (or a date you set) – change any of them here.</div>`:''}
   <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="pickprint">🖨 ${slips?'Print ticked payslips':'Print report'}</button></div>`,null,'wide');
 }
 function payAgg(e,rows){const T=k=>r2(rows.reduce((a,r)=>a+(+r[k]||0),0));
@@ -1947,8 +1948,10 @@ document.addEventListener('change',ev=>{
   if(['itc','itDays','itRate'].includes(t.id))updItemForm(t.closest('.modal'));
   if(t.dataset.pickwk){const P=UI.pick,k=t.dataset.pickwk;P.weeks=t.checked?[...new Set([...P.weeks,k])]:P.weeks.filter(x=>x!==k);pickModal();return}
   if(t.dataset.pickemp){const P=UI.pick,id=t.dataset.pickemp;P.skip=t.checked?P.skip.filter(x=>x!==id):[...P.skip,id];return}
-  if(t.dataset.wkpd){const k=t.dataset.wkpd;weekRows(k.slice(1)).forEach(r=>setPov(r.e.id,k,{payDate:t.value}));render();pickModal();return}
-  if(t.dataset.msov){setPov(t.dataset.e,'S'+UI.pick.ym,{[t.dataset.msov]:t.value.trim()});return}
+  if(t.dataset.wkpd){const k=t.dataset.wkpd,v=t.value===t.dataset.def?'':t.value;weekRows(k.slice(1)).forEach(r=>setPov(r.e.id,k,{payDate:v}));render();pickModal();return}
+  if(t.dataset.msov){const v=t.dataset.msov==='payDate'&&t.value===t.dataset.def?'':t.value.trim();setPov(t.dataset.e,'S'+UI.pick.ym,{[t.dataset.msov]:v});return}
+  if(t.dataset.pwpd){const[eid,k]=t.dataset.pwpd.split('|');setPov(eid,k,{payDate:t.value===t.dataset.def?'':t.value});render();pickModal();return}
+  if(t.dataset.pov==='payDate'&&t.value===t.dataset.def)t.value='';
   if(t.dataset.pov){const m=t.closest('.modal'),eid=m.dataset.e;setPov(eid,curKey(),{[t.dataset.pov]:['note','payDate'].includes(t.dataset.pov)?t.value.trim():(t.value===''?null:+t.value)});render();reviewSlip(eid);return}
   if(t.dataset.repay){const k=t.dataset.repay;if(t.value==='')delete S.repay[k];else S.repay[k]=+t.value;save();render();const m=t.closest('.modal');if(m&&m.dataset.e)reviewSlip(m.dataset.e);return}
   if(t.dataset.act==='codesfrom'){UI.codesFrom=t.value;render();return}
